@@ -1,31 +1,14 @@
 # CONTEXT.md — Browser CS 1.6 Surf & Source Physics Sandbox
 
 ## 1. Project Overview
-A browser-based Counter-Strike 1.6 Surf & Source VPhysics sandbox built with **TypeScript** and **Three.js**. It pairs a deterministic **100 Hz (`FIXED_DT = 0.01`) GoldSrc/Source `CGameMovement` multi-actor controller** with a **Rapier-inspired TGS Soft + NGS rigid-body solver**, communicating across a zero-allocation `SharedArrayBuffer` / typed-array ABI (`PhysicsMemoryAbi`).
-
-### Core Capabilities
-- **Multi-Actor GoldSrc Movement (`GoldSrcPhysicsEngine`):** Exact `f32`-quantized GoldSrc/Source movement math (`AirAccelerate`, `Accelerate`, `Friction`, `ClipVelocity`, multi-plane `PM_FlyMove` with crease cross-products, `StepMove`, crouch/uncrouch hull transitions, sub-tick midpoint yaw, and surf ramp-seam dead-stop recovery) generalized across an indexed actor pool (`MAX_ACTORS = 16`).
-- **T vs. CT Combat & Bots (`TeamMatchManager`, `BotController`):** Team assignment (`T`, `CT`, `SPEC`), round timer/economy, solid PvP hull-vs-hull collisions with CS 1.6 teammate head-boosting (`mp_solid_teammates`), 4-zone segmented hitboxes (`Head 4.0x`, `Stomach 1.25x`, `Chest 1.0x`, `Legs 0.75x`) with Kevlar/helmet damage reduction, and PODBot/ZBot-style AI (waypoint A* graph, 5-state FSM, humanized reaction delay/aim cone, footstep/gunfire sound alertness).
-- **Rigid-Body & Subsystem Pipeline:** Substepped TGS Soft velocity solver, unbiased relaxation, NGS position projection, circular Coulomb + torsional patch friction, selective CCD sweeps, sleeping islands, articulated breakable ragdolls/joints (with seamless actor death handoff), Verlet ropes, buoyancy/swimming, ladder climbing, Velocity-PID Gravity Gun, 4-wheel raycast vehicles, and deterministic tick-fused HE grenades.
-- **Rendering (`WorldRenderer`):** Three.js WebGL renderer translating Hammer Z-up coordinates to Three.js Y-up space, featuring BSP brush meshes, dynamic rigid-body/rope/vehicle/joint visual sync, articulated third-person T (Phoenix/Leet) & CT (SAS/GIGN) models with semiclip proximity fade, viewmodel rig overlay, tracers/particles/decals, a spring-arm third-person vehicle chase camera, and deterministic zero-leak GPU resource disposal across map reloads.
-- **Gameplay & UI:** Scout / USP .45 / Knife / HE Grenade weapon system, hitscan + segmented actor hitboxes + expanded melee traces + VPhysics ballistic grenade throws, run timer with checkpoint splits and personal bests, strafe-sync telemetry HUD, and procedural Web Audio synthesizer (`SurfAudioEngine`).
-
----
-
-## 2. Directory & File Structure
-
-```text
-# CONTEXT.md — Browser CS 1.6 Surf & Source Physics Sandbox
-
-## 1. Project Overview
 A browser-based Counter-Strike 1.6 Surf & Source VPhysics sandbox built with **TypeScript** and **Three.js**. It pairs a deterministic **100 Hz (`FIXED_DT = 0.01`) GoldSrc/Source `CGameMovement` multi-actor controller** with a **Rapier-inspired TGS Soft + NGS rigid-body solver**, communicating across a zero-allocation `WebAssembly.Memory` / typed-array ABI (`PhysicsMemoryAbi`).
 
 ### Core Capabilities
 - **Multi-Actor GoldSrc Movement (`GoldSrcPhysicsEngine`):** Exact `f32`-quantized GoldSrc/Source movement math (`AirAccelerate`, `Accelerate`, `Friction`, `ClipVelocity`, multi-plane `PM_FlyMove` with crease cross-products, `StepMove`, crouch/uncrouch hull transitions, sub-tick midpoint yaw, and surf ramp-seam dead-stop recovery) generalized across an indexed actor pool (`MAX_ACTORS = 16`) via zero-duplication slot swapping (`copyPrimaryToActorSlot` / `copyActorSlotToPrimary`).
-- **T vs. CT Combat, Bots & Match Loop (`TeamMatchManager`, `BotController`):** Team assignment (`T`, `CT`, `SPEC`), round timer/economy, solid PvP hull-vs-hull collisions with CS 1.6 teammate head-boosting (`mp_solid_teammates`), 4-zone segmented hitboxes (`Head 4.0x`, `Stomach 1.25x`, `Chest 1.0x`, `Legs 0.75x`) with Kevlar/helmet damage reduction, HE grenade radial actor blast damage/knockback, and PODBot/ZBot-style AI (waypoint A* graph, 5-state FSM, humanized reaction delay/aim cone, footstep/gunfire sound alertness).
+- **T vs. CT Combat, Configurable Bots & Match Loop (`TeamMatchManager`, `BotController`, `BotAI`):** Pre-match `BotMatchConfig` (with/without bots toggle for solo surf vs. bot combat, independent CT and T bot counts capped at `MAX_BOT_COUNT = 15`, and 0–100% shooting accuracy scaling aim cones and shot spread), team assignment (`T`, `CT`, `SPEC`), round timer/economy, solid PvP hull-vs-hull collisions with CS 1.6 teammate head-boosting (`mp_solid_teammates`), 4-zone segmented hitboxes (`Head 4.0x`, `Stomach 1.25x`, `Chest 1.0x`, `Legs 0.75x`) with Kevlar/helmet damage reduction, HE grenade radial actor blast damage/knockback, and PODBot/ZBot-style AI (waypoint A* graph, 5-state FSM, humanized reaction delay/aim cone, footstep/gunfire sound alertness).
 - **Rigid-Body & Subsystem Pipeline:** Substepped TGS Soft velocity solver, unbiased relaxation, NGS position projection, circular Coulomb + torsional patch friction, selective CCD sweeps, sleeping islands, articulated breakable ragdolls/joints (with seamless actor death handoff), Verlet ropes, buoyancy/swimming, ladder climbing, Velocity-PID Gravity Gun, 4-wheel raycast vehicles, and deterministic tick-fused HE grenades.
 - **Rendering & Nameplates (`WorldRenderer`, `TeammateNameplates`):** Three.js WebGL renderer translating Hammer Z-up coordinates to Three.js Y-up space, featuring BSP brush meshes, dynamic rigid-body/rope/vehicle/joint visual sync, articulated third-person T (Phoenix/Leet) & CT (SAS/GIGN) models with equipped weapon meshes, muzzle flashes, red emissive hit-flashes, semiclip proximity fade, green billboard display names above teammates' heads, viewmodel rig overlay, tracers/particles/decals, a spring-arm third-person vehicle chase camera, and deterministic zero-leak GPU resource disposal across map reloads.
-- **Gameplay & UI (`WeaponSystem`, `HudController`, `CombatHudOverlay`, `SurfAudioEngine`):** Scout / USP .45 / Knife (with 3× backstab) / HE Grenade weapon system, run timer with checkpoint splits and personal bests, strafe-sync telemetry HUD, T vs. CT round score/clock bar, live kill feed, hold-`[F3]` scoreboard overlay, and finite-guarded procedural Web Audio synthesizer.
+- **Gameplay & UI (`WeaponSystem`, `HudController`, `CombatHudOverlay`, `MenuController`, `SurfAudioEngine`):** Scout / USP .45 / Knife (with 3× backstab) / HE Grenade weapon system, run timer with checkpoint splits and personal bests, strafe-sync telemetry HUD, T vs. CT round score/clock bar, live kill feed, hold-`[F3]` scoreboard overlay, pause/pre-match settings menu (map select, bot match config, cvars, sensitivity, FOV, debug), and finite-guarded procedural Web Audio synthesizer.
 
 ---
 
@@ -35,7 +18,7 @@ A browser-based Counter-Strike 1.6 Surf & Source VPhysics sandbox built with **T
 index.html                           # Canvas mount, HUD clusters, T vs. CT match bar, kill feed, [F3] scoreboard, settings menu
 src/
 ├── main.ts                          # Entry point: mounts canvas and initializes SurfApp
-├── app/SurfApp.ts                   # Main loop (100 Hz fixed step + variable render), map switching, input/subsystem/match/kill-feed orchestration
+├── app/SurfApp.ts                   # Main loop (100 Hz fixed step + variable render), map switching, BotMatchConfig & match/kill-feed orchestration
 ├── core/
 │   ├── constants.ts                 # FIXED_DT (0.01s), f32(), hull dims, SURF_NORMAL_Z, MoveState, bitflags
 │   ├── coordinates.ts               # Hammer Z-up <-> Three.js Y-up conversion helpers (gsToThree) & angle vectors
@@ -53,9 +36,9 @@ src/
 ├── gameplay/
 │   ├── InputController.ts           # Pointer lock, WASD/jump/duck/use key state, scroll-wheel bhop, mouse yaw/pitch, weapon hotkeys (1/2/3/5)
 │   ├── WeaponSystem.ts              # Slot 1 (Scout), Slot 2 (USP .45), Slot 3 (Knife + 3x backstab), Slot 5 (HE Grenade), actor hitbox traces, hit/muzzle flashes
-│   ├── BotController.ts             # PODBot/ZBot AI: MapNavGraph A* routing, 5-state FSM, humanized aim/reaction, sound alertness
-│   ├── BotAI.ts
-│   ├── TeamMatchManager.ts          # T vs. CT team assignment, spawn distribution, CS 1.6 economy, round win evaluation
+│   ├── BotController.ts             # PODBot/ZBot AI: MapNavGraph A* routing, 5-state FSM, accuracy-scaled aim cone/spread, sound alertness
+│   ├── BotAI.ts                     # Lightweight fallback/arena bot AI driver with accuracy-scaled shot spread
+│   ├── TeamMatchManager.ts          # T vs. CT team assignment, BotMatchConfig roster spawning, CS 1.6 economy, round win evaluation
 │   ├── RunTracker.ts                # Start/checkpoint/finish tick timer, segment deltas, gold splits, PB tracking
 │   └── StrafeSyncTracker.ts         # Rolling air-strafe sync percentage calculator (yaw delta vs A/D input)
 ├── render/
@@ -70,8 +53,8 @@ src/
 └── ui/
     ├── HudController.ts             # Speedometer, strafe sync, subsystem telemetry, T vs. CT match bar, kill feed, [F3] scoreboard, toasts
     ├── CombatHudOverlay.ts          # Crosshair, dynamic spread, hitmarkers (normal/blood/kill), HP & blood vitals
-    └── MenuController.ts            # Pause/settings overlay (map select, sensitivity, FOV, airaccel/maxvel cvars, debug)
-
+    └── MenuController.ts            # Pause/pre-match settings overlay (map select, BotMatchConfig panel, sensitivity, FOV, airaccel/maxvel cvars, debug)
+```
 3. Critical Architectural Rules & Invariants (Read Before Editing)
 A. Coordinate System & Euler Angles
 Physics & Maps = Hammer Z-Up Right-Handed:
@@ -91,14 +74,24 @@ ABI Buffer Sizing Invariant (memoryAbi.ts): f32 spans F32_BUFFER_LENGTH = ACTOR_
 
 Always check actor slot liveness with !== 1 (i32[idx + ActorI32.ACTIVE] !== 1 || i32[idx + ActorI32.ALIVE] !== 1) rather than === 0 so uninitialized or out-of-bounds slots never evaluate as active.
 
-Actor 0 Slot Swapping: Actor 0 is always the local human player; slots 1..15 hold bots or remote players. stepSingleBotMovement(id) uses copyActorSlotToPrimary(id) -> stepCoreMovement(false) (skipping stepSecondaryPhysics()) -> copyPrimaryToActorSlot(id) so bots run 100% identical GoldSrc physics without stepping rigid bodies multiple times per tick. simulateAllBotsAndPvp() saves and restores Actor 0's interpolation (PREV_X/Y/Z, PREV_VIEW_OFS_Z) and primary-only registers across the bot loop.
+Actor 0 Slot Swapping: Actor 0 is always the local human player; slots 1..15 (MAX_BOT_COUNT = MAX_ACTORS - 1) hold bots or remote players. stepSingleBotMovement(id) uses copyActorSlotToPrimary(id) -> stepCoreMovement(false) (skipping stepSecondaryPhysics()) -> copyPrimaryToActorSlot(id) so bots run 100% identical GoldSrc physics without stepping rigid bodies multiple times per tick. simulateAllBotsAndPvp() saves and restores Actor 0's interpolation (PREV_X/Y/Z, PREV_VIEW_OFS_Z) and primary-only registers across the bot loop.
 
 Wrap velocity and position writes in f32(...) (Math.fround) inside GoldSrcPhysicsEngine to preserve single-precision determinism across snapshots (capturePlayerSnapshot / restorePlayerSnapshot).
 
 Keep hot-path sweeps allocation-free by reusing traceScratch, bodyTraceScratch, auxTraceScratch, and StaticBrushBvh scratch buffers.
 
-C. Multi-Actor PvP, Hitboxes, Bot Pipeline & Match HUD
-Tick Order (SurfApp.stepPhysicsTick): BotController.stepTick(tick) writes bot ActorInputCmds -> GoldSrcPhysicsEngine.simulateTick() steps Actor 0 (stepCoreMovement(true)) + VPhysics (stepSecondaryPhysics) -> GoldSrcPhysicsEngine.simulateAllBotsAndPvp() steps bots (1..15) and resolves PvP hulls -> TeamMatchManager.evaluateRound(tick) updates round scores/restarts.
+C. Pre-Match Bot Settings, Multi-Actor PvP, Hitboxes & Match HUD
+Pre-Match & Pause Bot Configuration (MenuController, BotMatchConfig):
+
+MenuController mounts #bot-config-panel directly above #btn-play before the user enters the map (and remains accessible via [ESC]), exposing:
+
+enabled (WITH BOTS toggle): When false (solo mode), TeamMatchManager.startNewRound() leaves slots 1..15 inactive, SurfApp.stepPhysicsTick() skips bots.stepTick() and physics.simulateAllBotsAndPvp(), matchActive is false (hiding the T vs. CT round HUD), and TeamMatchManager.evaluateRound() suppresses elimination round restarts.
+
+ctCount and tCount: Independent CT and T bot counts normalized so ctCount + tCount <= MAX_BOT_COUNT (15), prioritizing whichever slider was most recently adjusted.
+
+accuracyPct (0..100%, tiers EASY / NORMAL / HARD / EXPERT): Passed to BotController.setAccuracy() (and BotAI.setAccuracy()), scaling both the angular aim-error cone (aimErrYaw / aimErrPitch re-rolled per shot for immediate live feedback), aim height offset, and per-shot firing spread (baseSpread + burstSpread).
+
+Tick Order (SurfApp.stepPhysicsTick): When bots are enabled (hasBots), BotController.stepTick(tick) writes bot ActorInputCmds -> GoldSrcPhysicsEngine.simulateTick() steps Actor 0 (stepCoreMovement(true)) + VPhysics (stepSecondaryPhysics) -> GoldSrcPhysicsEngine.simulateAllBotsAndPvp() steps bots (1..15) and resolves PvP hulls -> TeamMatchManager.evaluateRound(tick) updates round scores/restarts.
 
 PvP Collisions & Boosting (mp_solid_teammates): Solid hull checks (32×32×72 standing, 32×32×36 ducking, using HULL_STAND.hx / HULL_STAND.hz / HULL_DUCK.hz) allow vertical stacking where the upper actor receives FL_ONGROUND and inherits the lower actor's horizontal velocity via BASE_VEL_X/Y. When mp_solid_teammates is disabled ([N]), teammates pass through each other and fade opacity in WorldRenderer.syncActors().
 
@@ -160,12 +153,8 @@ T / F / X: Spawn crate / detonate test blast / reset props & subsystems.
 R: Reload firearm or restock HE grenades on Slot 5 (or exit vehicle if driving; full reset if holding Knife or dead).
 
 4. Coding Conventions for AI Assistants
-TypeScript Strictness: Maintain explicit interfaces for subsystem and combat configs (SourceRigidBody, GrenadeData, SourceJoint, SourceRope, WaterVolume, SourceVehicle, LadderVolume, MapNavGraph, ActorInputCmd, BotProfile, TeamSpawnConfig, MatchHudState, ScoreboardRow, KillFeedEntry). Only use valid NavFlag literals when authoring map waypoints.
+TypeScript Strictness: Maintain explicit interfaces for subsystem and combat configs (SourceRigidBody, GrenadeData, SourceJoint, SourceRope, WaterVolume, SourceVehicle, LadderVolume, MapNavGraph, ActorInputCmd, BotProfile, BotMatchConfig, TeamSpawnConfig, MatchHudState, ScoreboardRow, KillFeedEntry). Only use valid NavFlag literals when authoring map waypoints.
 
-Complete File Outputs: When modifying core files (GoldSrcPhysicsEngine.ts, SurfApp.ts, WorldRenderer.ts, BotController.ts, HudController.ts), preserve existing public APIs, telemetry hooks (SubsystemTelemetry, PhysicsCallbacks), and map factory signatures (ExtendedMapBuildResult).
+Complete File Outputs: When modifying core files (GoldSrcPhysicsEngine.ts, SurfApp.ts, WorldRenderer.ts, BotController.ts, TeamMatchManager.ts, MenuController.ts, HudController.ts), preserve existing public APIs, telemetry hooks (SubsystemTelemetry, PhysicsCallbacks), and map factory signatures (ExtendedMapBuildResult).
 
 Frame-Rate Independence: Simulation and bot AI logic run strictly inside SurfApp.stepPhysicsTick() at 100 Hz (FIXED_DT = 0.01). Camera smoothing, viewmodel sway, third-person limb animation, nameplate positioning, and visual interpolation belong in SurfApp.frame() / WorldRenderer.update() using exponential smoothing 1 - Math.exp(-rate * frameDt).
-
-<FollowUp label="Want me to output the complete patched SurfApp.ts and WeaponSystem.ts wired to BotController and TeamMatchManager?" query="Output the complete updated SurfApp.ts and WeaponSystem.ts wired to BotController, TeamMatchManager, traceRayWithActors, and WorldRenderer.syncActors."/>
-
-need to wire simulateAllBotsAndPvp() into SurfApp's fixed-tick loop and bot AI?
