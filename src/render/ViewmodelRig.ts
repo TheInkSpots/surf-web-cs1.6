@@ -26,7 +26,6 @@ export class ViewmodelRig {
   private readonly bannerCloth: THREE.Mesh;
 
   private activeModel: ViewmodelModelKey = 'scout';
-  private activeSlot = 1;
   private scoped = false;
   private grenadeCount = 1;
   private c4Owned = false;
@@ -159,7 +158,12 @@ export class ViewmodelRig {
       this.root.add(group);
     };
 
-    const addFlash = (key: ViewmodelModelKey, parent: THREE.Group, pos: [number, number, number], r: number) => {
+    const addFlash = (
+      key: ViewmodelModelKey,
+      parent: THREE.Group,
+      pos: [number, number, number],
+      r: number,
+    ) => {
       const m = new THREE.Mesh(new THREE.OctahedronGeometry(r, 0), flashMat);
       m.position.set(pos[0], pos[1], pos[2]);
       m.visible = false;
@@ -207,7 +211,6 @@ export class ViewmodelRig {
     sMuzzle.position.set(0, 0.036, -0.82);
     scout.add(sMuzzle);
 
-    // Scope rings + tube + turrets + lens
     for (const zOff of [-0.14, 0.03]) {
       const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.022, 12), darkSteel);
       ring.rotation.x = Math.PI * 0.5;
@@ -252,7 +255,6 @@ export class ViewmodelRig {
     this.uspSlide.position.set(0, 0.034, -0.055);
     usp.add(this.uspSlide);
 
-    // Iron sights & ejection port on slide
     const uspRearSight = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.012, 0.016), darkSteel);
     uspRearSight.position.set(0, 0.026, 0.11);
     this.uspSlide.add(uspRearSight);
@@ -378,7 +380,7 @@ export class ViewmodelRig {
     registerModel('gravgun', grav, [0.25, -0.23, -0.4]);
 
     // =========================================================================
-    // 5. HE GRENADE (Slot 5 — Preserved high-detail benchmark)
+    // 5. HE GRENADE (Slot 5)
     // =========================================================================
     const grenade = new THREE.Group();
     const grenadeHull = new THREE.Mesh(new THREE.SphereGeometry(0.054, 14, 12), grenadeOlive);
@@ -484,7 +486,6 @@ export class ViewmodelRig {
     akFrontPost.position.set(0, 0.056, -0.68);
     ak.add(akFrontPost);
 
-    // Iconic curved banana magazine
     const akMagTop = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.12, 0.072), darkSteel);
     akMagTop.position.set(0, -0.072, -0.085);
     akMagTop.rotation.x = -0.18;
@@ -732,7 +733,6 @@ export class ViewmodelRig {
     // =========================================================================
     // 13. MEDIEVAL MODE GEAR (Longbow, Heater Shield, Claymore, War Banner)
     // =========================================================================
-    // Huntsman Longbow
     const bow = new THREE.Group();
     const bowArc = new THREE.Mesh(
       new THREE.TorusGeometry(0.32, 0.016, 8, 22, Math.PI * 0.85),
@@ -764,7 +764,6 @@ export class ViewmodelRig {
     bow.add(this.bowArrowGroup);
     registerModel('longbow', bow, [0.22, -0.14, -0.26], [0, 0.14, 0.18]);
 
-    // Chargin' Heater Shield
     const shield = new THREE.Group();
     const shPlate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.028), shieldBlue);
     shield.add(shPlate);
@@ -782,7 +781,6 @@ export class ViewmodelRig {
     shield.add(shCrossH, shCrossV);
     registerModel('shield', shield, [-0.2, -0.18, -0.38], [0.08, 0.48, -0.06]);
 
-    // Highland Claymore Broadsword
     const sword = new THREE.Group();
     const swHilt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.22, 10), woodMat);
     swHilt.position.set(0, -0.11, 0.02);
@@ -805,7 +803,6 @@ export class ViewmodelRig {
     sword.add(swTip);
     registerModel('broadsword', sword, [0.27, -0.26, -0.36], [-0.52, 0.28, 0.18]);
 
-    // Warlord Rally Banner
     const banner = new THREE.Group();
     const bPole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.72, 10), woodMat);
     bPole.position.set(0, 0.12, 0);
@@ -826,16 +823,14 @@ export class ViewmodelRig {
   }
 
   public setActiveSlot(slot: number): void {
-    this.activeSlot = slot;
     if (slot === 4) {
       this.activeModel = 'gravgun';
     }
     this.syncVisibility();
   }
 
-  public setActiveWeapon(model: ViewmodelModelKey, slot: number): void {
+  public setActiveWeapon(model: ViewmodelModelKey, _slot: number): void {
     this.activeModel = model;
-    this.activeSlot = slot;
     this.syncVisibility();
   }
 
@@ -912,7 +907,11 @@ export class ViewmodelRig {
     const model = typeof slotOrModel === 'string' ? slotOrModel : this.activeModel;
     const isHeavySniper = model === 'awp' || model === 'scout' || model === 'm3';
     this.recoilKick = isHeavySniper ? 0.13 : model === 'ak47' || model === 'deagle' ? 0.08 : 0.05;
-    this.recoilPitch = isHeavySniper ? 0.24 : model === 'ak47' || model === 'deagle' ? 0.14 : 0.085;
+    this.recoilPitch = isHeavySniper
+      ? 0.24
+      : model === 'ak47' || model === 'deagle'
+        ? 0.14
+        : 0.085;
     this.flashTimer = silenced ? 0.022 : 0.048;
 
     if (model === 'scout' || model === 'awp') {
@@ -971,7 +970,6 @@ export class ViewmodelRig {
     this.recoilKick *= Math.pow(0.00025, dt);
     this.recoilPitch *= Math.pow(0.0004, dt);
 
-    // Muzzle flash
     if (this.flashTimer > 0) {
       this.flashTimer = Math.max(0, this.flashTimer - dt);
       const showFlash = this.flashTimer > 0 && !this.scoped;
@@ -986,7 +984,6 @@ export class ViewmodelRig {
       for (const mesh of this.flashes.values()) mesh.visible = false;
     }
 
-    // USP reciprocating slide
     if (this.slideBlowbackTimer > 0) {
       this.slideBlowbackTimer = Math.max(0, this.slideBlowbackTimer - dt);
       const back = Math.sin((this.slideBlowbackTimer / 0.12) * Math.PI) * 0.036;
@@ -995,45 +992,49 @@ export class ViewmodelRig {
       this.uspSlide.position.z = -0.055;
     }
 
-    // Sniper bolt cycling (Scout + AWP)
     if (this.boltCycleTimer > 0) {
       this.boltCycleTimer = Math.max(0, this.boltCycleTimer - dt);
       const phase = 1 - this.boltCycleTimer / 0.78;
       const pull = phase > 0.3 && phase < 0.85 ? Math.sin(((phase - 0.3) / 0.55) * Math.PI) : 0;
-      this.scoutBoltHandle.position.set(0.04 + pull * 0.018, 0.042 + pull * 0.025, 0.075 + pull * 0.085);
-      this.awpBoltHandle.position.set(0.046 + pull * 0.02, 0.046 + pull * 0.026, 0.08 + pull * 0.095);
+      this.scoutBoltHandle.position.set(
+        0.04 + pull * 0.018,
+        0.042 + pull * 0.025,
+        0.075 + pull * 0.085,
+      );
+      this.awpBoltHandle.position.set(
+        0.046 + pull * 0.02,
+        0.046 + pull * 0.026,
+        0.08 + pull * 0.095,
+      );
     } else {
       this.scoutBoltHandle.position.set(0.04, 0.042, 0.075);
       this.awpBoltHandle.position.set(0.046, 0.046, 0.08);
     }
 
-    // Gravity Gun plasma core & rotating prongs
     if (this.activeModel === 'gravgun') {
       const spin = this.gravHolding ? 5.5 : 1.1;
       this.gravCore.rotation.y += dt * spin;
       this.gravCore.rotation.x += dt * (spin * 0.7);
-      this.gravCore.scale.setScalar(this.gravHolding ? 1.18 + Math.sin(this.bobPhase * 3) * 0.12 : 0.95);
+      this.gravCore.scale.setScalar(
+        this.gravHolding ? 1.18 + Math.sin(this.bobPhase * 3) * 0.12 : 0.95,
+      );
       this.gravProngs.rotation.z += dt * (this.gravHolding ? 2.4 : 0.35);
     }
 
-    // C4 LED blink
     if (this.activeModel === 'c4') {
       const rate = this.c4PlantProgress > 0 ? 18 : 3.5;
       const pulse = Math.sin(this.bobPhase * rate) > 0;
       (this.c4Led.material as THREE.MeshStandardMaterial).emissiveIntensity = pulse ? 2.4 : 0.2;
     }
 
-    // Huntsman Longbow draw-back
     if (this.activeModel === 'longbow') {
       this.bowArrowGroup.position.z = this.bowCharge * 0.16;
     }
 
-    // War Banner cloth sway
     if (this.activeModel === 'banner') {
       this.bannerCloth.rotation.y = Math.sin(this.bobPhase * (this.bannerActive ? 4 : 1.4)) * 0.18;
     }
 
-    // Reload dip
     let reloadDipY = 0;
     let reloadRoll = 0;
     if (this.reloadTimer > 0) {
@@ -1044,7 +1045,6 @@ export class ViewmodelRig {
       reloadRoll = 0.52 * arc;
     }
 
-    // Melee / Shield Bash swing kinematics
     let animOffX = 0;
     let animOffY = 0;
     let animOffZ = 0;
@@ -1080,13 +1080,11 @@ export class ViewmodelRig {
       }
     }
 
-    // C4 plant keying animation
     if (this.activeModel === 'c4' && this.c4PlantProgress > 0) {
       animOffY = -0.06 - Math.sin(this.c4PlantProgress * Math.PI * 10) * 0.012;
       animRotX = -0.28;
     }
 
-    // HE Grenade pin-pull -> throw -> re-draw
     if (this.grenadeAnimTimer > 0 && this.activeModel === 'hegrenade') {
       this.grenadeAnimTimer = Math.max(0, this.grenadeAnimTimer - dt);
       const p = 1 - this.grenadeAnimTimer / Math.max(0.01, this.grenadeAnimDuration);
@@ -1094,7 +1092,11 @@ export class ViewmodelRig {
         const ease = Math.sin((p / 0.28) * Math.PI * 0.5);
         this.grenadeBodyGroup.visible = true;
         this.grenadePinRing.visible = true;
-        this.grenadePinRing.position.set(-0.028 - ease * 0.09, 0.092 + ease * 0.02, 0.008 + ease * 0.02);
+        this.grenadePinRing.position.set(
+          -0.028 - ease * 0.09,
+          0.092 + ease * 0.02,
+          0.008 + ease * 0.02,
+        );
         this.grenadeSpoon.rotation.set(0, 0, -0.22 - ease * 0.14);
         animOffY = (this.grenadeUnderhand ? -0.09 : 0.08) * ease;
         animOffZ = (this.grenadeUnderhand ? 0.07 : 0.11) * ease;

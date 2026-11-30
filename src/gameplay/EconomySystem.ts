@@ -13,7 +13,7 @@ import {
 import { SpawnPoint, Vec3 } from '../physics/GoldSrcPhysicsEngine';
 import { TriggerVolume } from '../physics/BrushBuilder';
 
-export const CS16_START_CASH = 16000;
+export const CS16_START_CASH = 800;
 export const CS16_MAX_CASH = 16000;
 export const CS16_WIN_PAYOUT = 3250;
 export const CS16_OBJECTIVE_WIN_PAYOUT = 3500;
@@ -86,7 +86,9 @@ export class EconomySystem {
     for (let i = 0; i < triggers.length; i++) {
       const tr = triggers[i];
       if ((tr.type as string) === 'buyzone') {
-        const metaTeam = tr.meta?.team as number | undefined;
+        const metaTeam = (tr.meta as Record<string, unknown> | undefined)?.team as
+          | number
+          | undefined;
         this.buyZones.push({
           id: tr.id,
           team:
@@ -109,8 +111,12 @@ export class EconomySystem {
 
     const addBoxFromSpawns = (id: string, team: TeamId, spawns?: readonly SpawnPoint[]) => {
       if (!spawns || spawns.length === 0) return;
-      let minX = Infinity, minY = Infinity, minZ = Infinity;
-      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      let minX = Infinity,
+        minY = Infinity,
+        minZ = Infinity;
+      let maxX = -Infinity,
+        maxY = -Infinity,
+        maxZ = -Infinity;
       for (let i = 0; i < spawns.length; i++) {
         const s = spawns[i];
         if (s.x < minX) minX = s.x;
@@ -201,7 +207,6 @@ export class EconomySystem {
     const inZone = this.isPointInBuyZone(pos, team);
 
     if (!matchActive) {
-      // In solo surf sandbox, allow testing weapons freely inside spawn zone or anytime
       return { allowed: true, inZone: true, timeRemainingSec: this.buyTimeSec };
     }
 

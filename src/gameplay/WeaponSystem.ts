@@ -4,7 +4,6 @@ import {
   ACTOR_F32_BASE_INDEX,
   ACTOR_F32_STRIDE,
   ACTOR_I32_BASE_INDEX,
-  ACTOR_I32_STRIDE,
   ActorF32,
   ActorI32,
   F32,
@@ -20,13 +19,14 @@ import {
   GoldSrcPhysicsEngine,
   SourceRigidBody,
   Vec3,
-  WeaponSlot,
 } from '../physics/GoldSrcPhysicsEngine';
 import { SurfAudioEngine } from '../audio/SurfAudioEngine';
 import { ViewmodelRig } from '../render/ViewmodelRig';
 import { WorldRenderer } from '../render/WorldRenderer';
 import { InputController } from './InputController';
 import { getWeaponSpec, WeaponId, WeaponSpec } from './WeaponCatalog';
+
+export type ArsenalSlot = 1 | 2 | 3 | 5 | 6;
 
 const DEG2RAD = Math.PI / 180;
 const C4_PLANT_DURATION_SEC = 3.0;
@@ -56,7 +56,7 @@ export interface GrenadeSlotState {
 }
 
 export interface WeaponHudSnapshot {
-  activeSlot: WeaponSlot;
+  activeSlot: ArsenalSlot;
   activeWeaponId: WeaponId;
   activeWeaponName: string;
   /** Mapped to active primary slot (Slot 1) for HUD backward compatibility */
@@ -86,7 +86,7 @@ export interface WeaponHudSnapshot {
 export interface WeaponSystemCallbacks {
   onToast?: (msg: string, color: string) => void;
   onHitMarker?: (isBlood: boolean, isKill: boolean) => void;
-  onActiveSlotChanged?: (slot: WeaponSlot) => void;
+  onActiveSlotChanged?: (slot: ArsenalSlot) => void;
   onPlayerFired?: (origin: Vec3, soundRadiusHu: number) => void;
   onActorKilled?: (victimId: number, hitGroup: HitGroup, weaponId: WeaponId) => void;
   onC4Planted?: (pos: Vec3) => void;
@@ -111,8 +111,8 @@ export class WeaponSystem {
   private readonly input: InputController;
   private readonly callbacks: WeaponSystemCallbacks;
 
-  private activeSlot: WeaponSlot = 1;
-  private lastSlot: WeaponSlot = 3;
+  private activeSlot: ArsenalSlot = 1;
+  private lastSlot: ArsenalSlot = 3;
   private scopeZoom: 0 | 1 | 2 = 0;
   private currentTeam: TeamId = TeamId.CT;
   private matchActive = true;
@@ -213,7 +213,7 @@ export class WeaponSystem {
     this.selectSlot(1, true);
   }
 
-  public getActiveSlot(): WeaponSlot {
+  public getActiveSlot(): ArsenalSlot {
     return this.activeSlot;
   }
 
@@ -352,11 +352,9 @@ export class WeaponSystem {
     const keepGear = Boolean(opts.preserveSurvived && opts.playerAlive);
 
     if (!keepGear) {
-      // Secondary default: USP .45 for CT, Glock-18 for Terrorist
       const defaultPistol: WeaponId = this.currentTeam === TeamId.T ? 'glock18' : 'usp';
       this.equipSpecToSlot(defaultPistol, false);
 
-      // In solo surf sandbox, start with Steyr Scout; in CS 1.6 match, start pistol-round ($800)
       if (!this.matchActive) {
         this.equipSpecToSlot('scout', false);
       } else {
@@ -370,7 +368,6 @@ export class WeaponSystem {
       this.grenade.count = 1;
       this.grenade.maxCount = 1;
     } else {
-      // Refill surviving weapons' magazines for new round
       if (this.primary.owned) {
         const ps = getWeaponSpec(this.primary.weaponId);
         this.primary.clip = ps.clipMax;
@@ -393,7 +390,7 @@ export class WeaponSystem {
     this.viewmodel.setC4PlantProgress(0);
     this.viewmodel.setGrenadeCount(this.grenade.count);
 
-    const startSlot: WeaponSlot = this.primary.owned ? 1 : 2;
+    const startSlot: ArsenalSlot = this.primary.owned ? 1 : 2;
     this.selectSlot(startSlot, true);
   }
 
@@ -402,7 +399,10 @@ export class WeaponSystem {
     const spec = getWeaponSpec(weaponId);
 
     if (this.medievalMode && !spec.isMedieval) {
-      this.callbacks.onToast?.('FIREARMS & EXPLOSIVES ARE BANNED IN MEDIEVAL MODE', 'rgba(239,68,68,0.88)');
+      this.callbacks.onToast?.(
+        'FIREARMS & EXPLOSIVES ARE BANNED IN MEDIEVAL MODE',
+        'rgba(239,68,68,0.88)',
+      );
       return false;
     }
     if (!this.medievalMode && spec.isMedieval && weaponId !== 'knife') {
@@ -431,7 +431,6 @@ export class WeaponSystem {
       return true;
     }
 
-    // Drop previous primary/secondary firearm onto ground if swapping in CS 1.6 mode
     if (!this.medievalMode && (spec.slot === 1 || spec.slot === 2)) {
       const targetGun = spec.slot === 1 ? this.primary : this.secondary;
       if (targetGun.owned && targetGun.weaponId !== weaponId) {
@@ -605,7 +604,6 @@ export class WeaponSystem {
 
     const id = this.getActiveWeaponId();
 
-    // Medieval Mode active gear
     if (id === 'longbow') {
       this.startBowDraw(nowSec);
       return;
@@ -618,26 +616,19 @@ export class WeaponSystem {
       this.activateWarBanner(nowSec);
       return;
     }
-
-    // Slot 6: C4 plant begin
     if (id === 'c4') {
       this.tryStartC4Plant(nowSec);
       return;
     }
-
-    // Slot 5: HE Grenade
     if (id === 'hegrenade') {
       this.throwGrenade(nowSec, false);
       return;
     }
-
-    // Slot 3: Knife / Claymore
     if (this.activeSlot === 3) {
       this.performMeleeAttack(nowSec, false);
       return;
     }
 
-    // Slot 1 / 2: Firearms
     this.fireActiveGun(nowSec, true);
   }
 
@@ -659,7 +650,6 @@ export class WeaponSystem {
     const id = this.getActiveWeaponId();
     const spec = getWeaponSpec(id);
 
-    // Dual-stage sniper zoom (Scout & AWP)
     if (spec.hasScope) {
       const nextZoom: 0 | 1 | 2 = this.scopeZoom === 0 ? 1 : this.scopeZoom === 1 ? 2 : 0;
       this.setScopeZoom(nextZoom);
@@ -668,7 +658,6 @@ export class WeaponSystem {
       return;
     }
 
-    // Detachable silencer toggle (M4A1 & USP .45)
     if (spec.hasSilencer) {
       this.cancelReload();
       const gun = this.activeSlot === 1 ? this.primary : this.secondary;
@@ -686,7 +675,6 @@ export class WeaponSystem {
       return;
     }
 
-    // 3-round burst-fire toggle (Glock-18 & FAMAS)
     if (spec.hasBurst) {
       const gun = this.activeSlot === 1 ? this.primary : this.secondary;
       gun.burstMode = !gun.burstMode;
@@ -700,7 +688,6 @@ export class WeaponSystem {
       return;
     }
 
-    // Medieval: Longbow cancel draw
     if (id === 'longbow') {
       if (this.bowDrawing) {
         this.bowDrawing = false;
@@ -712,19 +699,16 @@ export class WeaponSystem {
       return;
     }
 
-    // Medieval: Heater Shield charge sprint
     if (id === 'shield') {
       this.startShieldCharge(nowSec);
       return;
     }
 
-    // HE Grenade underhand lob
     if (id === 'hegrenade') {
       this.throwGrenade(nowSec, true);
       return;
     }
 
-    // Melee heavy stab / cleave
     if (this.activeSlot === 3) {
       this.performMeleeAttack(nowSec, true);
     }
@@ -735,7 +719,6 @@ export class WeaponSystem {
     if (this.activeSlot === 3 || this.activeSlot === 6 || this.reloadingSlot !== null) return false;
 
     if (this.activeSlot === 5) {
-      // Only allow free [R] grenade restock in Solo Surf Sandbox; in match mode, buy grenades via [B]
       if (this.medievalMode || this.matchActive) return false;
       if (this.grenade.count >= Math.max(1, this.grenade.maxCount)) return false;
       this.reloadingSlot = 5;
@@ -773,7 +756,10 @@ export class WeaponSystem {
     }
     if (this.activeSlot !== 1 && this.activeSlot !== 2) {
       if (!silent) {
-        this.callbacks.onToast?.('ONLY PRIMARY & SECONDARY FIREARMS CAN BE DROPPED', 'rgba(148,163,184,0.75)');
+        this.callbacks.onToast?.(
+          'ONLY PRIMARY & SECONDARY FIREARMS CAN BE DROPPED',
+          'rgba(148,163,184,0.75)',
+        );
       }
       return;
     }
@@ -814,14 +800,16 @@ export class WeaponSystem {
     const body = createWeaponRigidBody(
       `dropped_wpn_${droppedId}_${++this.droppedCounter}`,
       spawnPos,
-      {
-        slot,
-        weaponId: droppedId,
-        clipAmmo: gun.clip,
-        reserveAmmo: gun.reserve,
-        silenced: spec.hasSilencer ? Boolean(gun.silenced) : undefined,
-        pickupCooldownTick: tick + 85,
-      },
+      Object.assign(
+        {
+          slot,
+          clipAmmo: gun.clip,
+          reserveAmmo: gun.reserve,
+          silenced: spec.hasSilencer ? Boolean(gun.silenced) : undefined,
+          pickupCooldownTick: tick + 85,
+        },
+        { weaponId: droppedId },
+      ),
       vel,
       angVel,
     );
@@ -861,7 +849,6 @@ export class WeaponSystem {
   public update(nowSec: number): void {
     this.lastNowSec = nowSec;
 
-    // Always step planted C4 timer even if local player died
     if (this.c4Planted) {
       this.updatePlantedC4(nowSec);
     }
@@ -874,7 +861,6 @@ export class WeaponSystem {
       return;
     }
 
-    // 1. Complete reload or sandbox grenade restock
     if (this.reloadingSlot !== null && nowSec >= this.reloadEndsAt) {
       if (this.reloadingSlot === 5) {
         this.grenade.count = Math.max(1, this.grenade.maxCount);
@@ -891,7 +877,6 @@ export class WeaponSystem {
       this.reloadingSlot = null;
     }
 
-    // 2. Process queued 3-round burst shots (Glock-18 / FAMAS)
     if (this.burstShotsRemaining > 0 && nowSec >= this.nextBurstShotAtSec) {
       this.burstShotsRemaining -= 1;
       const gun = this.activeSlot === 1 ? this.primary : this.secondary;
@@ -905,7 +890,6 @@ export class WeaponSystem {
       }
     }
 
-    // 3. Held-trigger handling (full-auto rifles/SMG/LMG, melee repeat, C4 planting, Longbow draw)
     const activeId = this.getActiveWeaponId();
     if (this.input.keys.attack1) {
       if (activeId === 'c4' && this.c4Planting) {
@@ -926,15 +910,12 @@ export class WeaponSystem {
       this.performMeleeAttack(nowSec, true);
     }
 
-    // 4. Medieval Shield Charge sprint velocity boost & impact slam
     if (nowSec < this.shieldChargeEndSec && activeId === 'shield') {
       this.updateShieldCharge(nowSec);
     }
 
-    // 5. Warlord Banner aura expiry
     this.viewmodel.setBannerActive(nowSec < this.bannerBuffEndSec);
 
-    // 6. Auto-pickup ground firearm into empty slot (CS 1.6 mode only)
     if (!this.medievalMode) {
       const feetPickup = this.physics.findNearbyWeapon(54, undefined, undefined, -1, true);
       if (feetPickup && feetPickup.weaponData) {
@@ -961,12 +942,13 @@ export class WeaponSystem {
 
     const activeId = this.getActiveWeaponId();
     const activeSpec = getWeaponSpec(activeId);
-    const activeGun = this.activeSlot === 1 ? this.primary : this.activeSlot === 2 ? this.secondary : null;
+    const activeGun =
+      this.activeSlot === 1 ? this.primary : this.activeSlot === 2 ? this.secondary : null;
 
     let nearbyPickupLabel: string | null = null;
     if (this.nearbyWeapon?.weaponData) {
       const wd = this.nearbyWeapon.weaponData;
-      const wId = (wd.weaponId as WeaponId | undefined) ?? (wd.slot === 1 ? 'scout' : 'usp');
+      const wId = (wd as { weaponId?: WeaponId }).weaponId ?? (wd.slot === 1 ? 'scout' : 'usp');
       const spec = getWeaponSpec(wId);
       const owned = wd.slot === 1 ? this.primary.owned : this.secondary.owned;
       nearbyPickupLabel = `[E] ${owned ? 'Swap' : 'Pick up'} ${spec.name} (${wd.clipAmmo}/${wd.reserveAmmo})`;
@@ -1017,7 +999,6 @@ export class WeaponSystem {
       return;
     }
 
-    // 3-round burst mode (Glock-18 / FAMAS)
     if (spec.hasBurst && gun.burstMode) {
       if (!isFreshPress) return;
       const rounds = Math.min(3, gun.clip);
@@ -1041,7 +1022,6 @@ export class WeaponSystem {
   private executeGunShot(nowSec: number, gun: GunSlotState, spec: WeaponSpec, inBurst: boolean): void {
     gun.clip = Math.max(0, gun.clip - 1);
 
-    // Recoil spray index recovery between bursts/taps
     const elapsed = nowSec - this.lastShotAtSec;
     if (elapsed > 0.36) {
       this.sprayShotIndex = 0;
@@ -1056,7 +1036,6 @@ export class WeaponSystem {
     const grounded = (this.abi.i32[I32.FLAGS] & FL_ONGROUND) !== 0;
     const spdXY = Math.hypot(vf[F32.VEL_X], vf[F32.VEL_Y]);
 
-    // Base spread + sniper unscoped inaccuracy + movement + airborne penalty
     let spreadRad =
       spec.hasScope && this.scopeZoom === 0
         ? (spec.unscopedSpreadRad ?? 0.055)
@@ -1065,7 +1044,6 @@ export class WeaponSystem {
     if (!grounded) spreadRad += spec.airSpreadRad;
     if (inBurst) spreadRad += gun.weaponId === 'famas' ? 0.004 : 0.011;
 
-    // Deterministic recoil spray table lookup (AK-47, M4A1, FAMAS, MP5, M249)
     let pitchKickRad = 0.018;
     let yawKickRad = (Math.random() - 0.5) * 0.007;
 
@@ -1095,7 +1073,6 @@ export class WeaponSystem {
 
     this.sprayShotIndex += 1;
 
-    // Audio & Viewmodel trigger
     this.playGunAudio(gun.weaponId, silenced);
     this.viewmodel.triggerFire(gun.weaponId, silenced);
     this.input.applyRecoilKick(pitchKickRad, yawKickRad);
@@ -1262,7 +1239,6 @@ export class WeaponSystem {
 
     const actorHit = this.physics.traceRayWithActors(eye, forward, reach, 0);
     if (actorHit.hit && actorHit.actorId !== undefined && actorHit.hitGroup !== undefined) {
-      // Authentic CS 1.6 3x backstab check
       const victimYaw =
         this.abi.f32[ACTOR_F32_BASE_INDEX + actorHit.actorId * ACTOR_F32_STRIDE + ActorF32.YAW];
       const vFwdX = Math.cos(victimYaw);
@@ -1326,7 +1302,10 @@ export class WeaponSystem {
       if (!this.matchActive) {
         this.tryReload(nowSec);
       } else {
-        this.callbacks.onToast?.('OUT OF HE GRENADES — BUY IN [B] -> [6]', 'rgba(249, 115, 22, 0.85)');
+        this.callbacks.onToast?.(
+          'OUT OF HE GRENADES — BUY IN [B] -> [6]',
+          'rgba(249, 115, 22, 0.85)',
+        );
       }
       return;
     }
@@ -1446,7 +1425,6 @@ export class WeaponSystem {
       this.c4DetonateAtSec = nowSec + C4_FUSE_DURATION_SEC;
       this.c4NextBeepAtSec = nowSec + 1.0;
 
-      // Spawn a physical C4 package in the world
       const c4Body = createBoxRigidBody('planted_c4', this.c4WorldPos, { x: 8, y: 6, z: 3 }, 500, {
         kind: 'prop',
         restitution: 0.05,
@@ -1484,7 +1462,6 @@ export class WeaponSystem {
       this.audio.playC4Beep(remaining < 8);
     }
 
-    // CT defusal via holding [E] within 115u of planted C4
     if (this.currentTeam === TeamId.CT && !this.physics.getVitals().dead) {
       const vf = this.abi.f32;
       const dist = Math.hypot(
@@ -1558,7 +1535,7 @@ export class WeaponSystem {
     this.primary.clip -= 1;
     const spec = getWeaponSpec('longbow');
 
-    const damage = Math.round(45 + charge * (spec.damage - 45)); // 45..95 (headshot 1-shot)
+    const damage = Math.round(45 + charge * (spec.damage - 45));
     const spread = 0.002 + (1 - charge) * 0.014;
     const impulse = Math.round(spec.impulse * (0.55 + charge * 0.6));
 
@@ -1578,7 +1555,6 @@ export class WeaponSystem {
     );
 
     this.nextPrimaryAt = nowSec + 0.55;
-    // Auto-nock next arrow from quiver
     if (this.primary.clip <= 0 && this.primary.reserve > 0) {
       this.tryReload(nowSec);
     }
@@ -1616,7 +1592,13 @@ export class WeaponSystem {
 
     const hit = this.physics.traceMelee(eye, forward, spec.range);
     if (hit.hit && hit.kind === 'rigidBody' && hit.body) {
-      const res = this.physics.applyPointImpulse(hit.body, hit.point, forward, spec.impulse, spec.damage);
+      const res = this.physics.applyPointImpulse(
+        hit.body,
+        hit.point,
+        forward,
+        spec.impulse,
+        spec.damage,
+      );
       this.renderer.spawnImpactEffect(hit.point, hit.normal, res.bled ? 'blood' : 'prop');
       this.audio.playImpact(hit.point, res.bled ? 'blood' : 'prop', spec.impulse, hit.body.vel);
       this.callbacks.onHitMarker?.(res.bled, res.destroyed);
@@ -1697,7 +1679,8 @@ export class WeaponSystem {
     const wd = body.weaponData;
     if (!wd) return false;
     const targetSlot = wd.slot;
-    const wId = (wd.weaponId as WeaponId | undefined) ?? (targetSlot === 1 ? 'scout' : 'usp');
+    const wId =
+      (wd as { weaponId?: WeaponId }).weaponId ?? (targetSlot === 1 ? 'scout' : 'usp');
     const spec = getWeaponSpec(wId);
     const gun = targetSlot === 1 ? this.primary : this.secondary;
 
