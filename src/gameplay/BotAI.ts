@@ -36,6 +36,8 @@ interface BotBrain {
 }
 
 export class BotAI {
+  private accuracyPct = 60;
+
   private readonly brains: BotBrain[] = Array.from({ length: MAX_ACTORS }, () => ({
     fireCooldown: 0.5,
     strafeSign: 1,
@@ -43,6 +45,14 @@ export class BotAI {
     wanderYaw: 0,
     wanderTimer: 1.5,
   }));
+
+  public setAccuracy(accuracyPct: number): void {
+    this.accuracyPct = Math.max(0, Math.min(100, Math.round(accuracyPct)));
+  }
+
+  public getAccuracy(): number {
+    return this.accuracyPct;
+  }
 
   public reset(): void {
     for (let i = 0; i < MAX_ACTORS; i++) {
@@ -65,6 +75,11 @@ export class BotAI {
     const kills: BotKillEvent[] = [];
     const f32Arr = abi.f32;
     const i32Arr = abi.i32;
+
+    const accNorm = Math.max(0, Math.min(100, this.accuracyPct)) / 100;
+    const inacc = 1 - accNorm;
+    // 100% -> 0.004, 60% -> 0.056, 0% -> 0.220
+    const spread = 0.004 + inacc * 0.075 + inacc * inacc * 0.14;
 
     for (let id = 1; id < MAX_ACTORS; id++) {
       const idxI = ACTOR_I32_BASE_INDEX + id * ACTOR_I32_STRIDE;
@@ -94,13 +109,11 @@ export class BotAI {
       const myEye: Vec3 = { x: myPos.x, y: myPos.y, z: myPos.z + f32Arr[idxF + ActorF32.VIEW_OFS_Z] };
       const curYaw = f32Arr[idxF + ActorF32.YAW];
 
-      // Freeze-time: hold position
       if (!canFight) {
         physics.setActorInput(id, { fmove: 0, smove: 0, yaw: curYaw, pitch: 0, buttons: 0 });
         continue;
       }
 
-      // Find nearest alive enemy
       let targetId = -1;
       let targetDist = Infinity;
       let targetEye: Vec3 | null = null;
@@ -119,7 +132,7 @@ export class BotAI {
         const eye: Vec3 = {
           x: f32Arr[oF + ActorF32.POS_X],
           y: f32Arr[oF + ActorF32.POS_Y],
-          z: f32Arr[oF + ActorF32.POS_Z] + halfZ * 0.55,
+          z: f32Arr[oF + ActorF32.POS_Z] + halfZ * (0.42 + 0.32 * accNorm),
         };
         const d = Math.hypot(eye.x - myEye.x, eye.y - myEye.y, eye.z - myEye.z);
         if (d < targetDist) {
@@ -143,7 +156,7 @@ export class BotAI {
         const dz = targetEye.z - myEye.z;
         const horiz = Math.max(1, Math.hypot(dx, dy));
         const aimYaw = Math.atan2(dy, dx);
-        const aimPitch = -Math.atan2(dz, horiz); // Source pitch (+down)
+        const aimPitch = -Math.atan2(dz, horiz);
 
         cmd.yaw = aimYaw;
         cmd.pitch = aimPitch;
@@ -154,17 +167,13 @@ export class BotAI {
           cmd.buttons |= IN_ATTACK;
           brain.fireCooldown = 0.38 + Math.random() * 0.35;
 
-          // Slight bot inaccuracy spread
-          const spread = 0.032;
-          const sx = (Math.random() - 0.5) * spread;
-          const sy = (Math.random() - 0.5) * spread;
-          const sz = (Math.random() - 0.5) * spread;
           const invD = 1 / Math.max(1, targetDist);
-          const shotDir: Vec3 = {
-            x: dx * invD + sx,
-            y: dy * invD + sy,
-            z: dz * invD + sz,
-          };
+          const rx = dx * invD + (Math.random() - 0.5) * spread;
+          const ry = dy * invD + (Math.random() - 0.5) * spread;
+          const rz = dz * invD + (Math.random() - 0.5) * spread;
+          const invLen = 1 / Math.hypot(rx, ry, rz);
+          const shotDir: Vec3 = { x: rx * invLen, y: ry * invLen, z: rz * invLen };
+
           const shotHit = physics.traceRayWithActors(myEye, shotDir, 2400, id);
           if (shotHit.hit && shotHit.actorId !== undefined && shotHit.hitGroup !== undefined) {
             const slot = i32Arr[idxI + ActorI32.ACTIVE_SLOT];
@@ -190,7 +199,6 @@ export class BotAI {
           }
         }
       } else {
-        // Patrol when no target exists
         brain.wanderTimer -= FIXED_DT;
         if (brain.wanderTimer <= 0) {
           brain.wanderYaw = curYaw + (Math.random() - 0.5) * 2.2;
@@ -200,7 +208,6 @@ export class BotAI {
         cmd.fmove = 220;
       }
 
-      // Hop over small ledges if stuck while trying to move forward
       const speedXY = Math.hypot(f32Arr[idxF + ActorF32.VEL_X], f32Arr[idxF + ActorF32.VEL_Y]);
       if (Math.abs(cmd.fmove) > 100 && speedXY < 18 && Math.random() < 0.04) {
         cmd.buttons |= IN_JUMP;

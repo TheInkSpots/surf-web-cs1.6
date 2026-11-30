@@ -63,7 +63,7 @@ export interface BotProfile {
   name: string;
   /** Reaction delay before first shot after spotting an enemy (150–450 ms) */
   reactionDelayMs: number;
-  /** Angular aim-error half-cone in radians (e.g. 0.015–0.055 rad) */
+  /** Base angular aim-error half-cone in radians (scaled by accuracyPct) */
   aimErrorConeRad: number;
   /** Maximum angular turn rate in rad/s */
   turnRateRadPerSec: number;
@@ -85,6 +85,7 @@ export interface BotShotEvent {
 interface BotRuntime {
   actorId: number;
   profile: BotProfile;
+  aimVariance: number;
   state: BotState;
   path: number[];
   pathCursor: number;
@@ -130,6 +131,8 @@ function dist3(ax: number, ay: number, az: number, bx: number, by: number, bz: n
 const DEFAULT_BOT_NAMES = [
   'POD_Gabe', 'POD_Minh', 'POD_Jess', 'ZBot_Cliffe',
   'ZBot_Reed', 'ZBot_Waldo', 'POD_Kovacs', 'ZBot_Vance',
+  'POD_Barkley', 'ZBot_Stone', 'POD_Yuki', 'ZBot_Orlov',
+  'POD_Nolan', 'ZBot_Kerr', 'POD_Milo',
 ];
 
 export class BotController {
@@ -138,6 +141,7 @@ export class BotController {
   private readonly callbacks: BotControllerCallbacks;
   private nav: MapNavGraph = { waypoints: [] };
   private bots = new Map<number, BotRuntime>();
+  private accuracyPct = 60;
 
   constructor(
     abi: PhysicsMemoryAbi,
@@ -147,6 +151,30 @@ export class BotController {
     this.abi = abi;
     this.physics = physics;
     this.callbacks = callbacks;
+  }
+
+  public setAccuracy(accuracyPct: number): void {
+    this.accuracyPct = Math.max(0, Math.min(100, Math.round(accuracyPct)));
+    for (const bot of this.bots.values()) {
+      const cone = this.getEffectiveAimConeRad(bot);
+      bot.aimErrYaw = (Math.random() * 2 - 1) * cone;
+      bot.aimErrPitch = (Math.random() * 2 - 1) * cone * 0.6;
+    }
+  }
+
+  public getAccuracy(): number {
+    return this.accuracyPct;
+  }
+
+  private getInaccuracyNorm(): number {
+    return 1 - Math.max(0, Math.min(100, this.accuracyPct)) / 100;
+  }
+
+  private getEffectiveAimConeRad(bot: BotRuntime): number {
+    const inacc = this.getInaccuracyNorm();
+    // 100% -> ~0.002 rad (~0.1°), 60% -> ~0.031 rad (~1.8°), 0% -> ~0.115 rad (~6.6°)
+    const baseCone = 0.002 + 0.045 * inacc + 0.068 * inacc * inacc;
+    return baseCone * bot.aimVariance;
   }
 
   public setNavGraph(nav: MapNavGraph): void {
@@ -168,9 +196,10 @@ export class BotController {
     };
 
     const f = ACTOR_F32_BASE_INDEX + actorId * ACTOR_F32_STRIDE;
-    this.bots.set(actorId, {
+    const runtime: BotRuntime = {
       actorId,
       profile: fullProfile,
+      aimVariance: 0.85 + Math.random() * 0.3,
       state: 'BUY',
       path: [],
       pathCursor: 0,
@@ -192,7 +221,12 @@ export class BotController {
       stuckTicks: 0,
       lastCheckX: this.abi.f32[f + ActorF32.POS_X],
       lastCheckY: this.abi.f32[f + ActorF32.POS_Y],
-    });
+    };
+
+    const cone = this.getEffectiveAimConeRad(runtime);
+    runtime.aimErrYaw = (Math.random() * 2 - 1) * cone;
+    runtime.aimErrPitch = (Math.random() * 2 - 1) * cone * 0.6;
+    this.bots.set(actorId, runtime);
   }
 
   public clearBots(): void {
@@ -206,7 +240,9 @@ export class BotController {
 
     for (const bot of this.bots.values()) {
       const ib = ACTOR_I32_BASE_INDEX + bot.actorId * ACTOR_I32_STRIDE;
-      if (this.abi.i32[ib + ActorI32.ALIVE] === 0) continue;
+      if (this.abi.i32[ib + ActorI32.ACTIVE] !== 1 || this.abi.i32[ib + ActorI32.ALIVE] !== 1) {
+        continue;
+      }
       if (this.abi.i32[ib + ActorI32.TEAM] === srcTeam) continue;
 
       const fb = ACTOR_F32_BASE_INDEX + bot.actorId * ACTOR_F32_STRIDE;
@@ -227,6 +263,8 @@ export class BotController {
 
   /** Called once per 100 Hz physics tick BEFORE physics.simulateAllBotsAndPvp() */
   public stepTick(tick: number): void {
+    if (this.bots.size === 0) return;
+
     // Emit running footstep sound cues every 25 ticks for any loud actor
     if (tick % 25 === 0) {
       this.emitFootstepCues(tick);
@@ -234,7 +272,7 @@ export class BotController {
 
     for (const bot of this.bots.values()) {
       const i = ACTOR_I32_BASE_INDEX + bot.actorId * ACTOR_I32_STRIDE;
-      if (this.abi.i32[i + ActorI32.ACTIVE] === 0 || this.abi.i32[i + ActorI32.ALIVE] === 0) {
+      if (this.abi.i32[i + ActorI32.ACTIVE] !== 1 || this.abi.i32[i + ActorI32.ALIVE] !== 1) {
         continue;
       }
       const cmd = this.thinkBot(bot, tick);
@@ -245,7 +283,7 @@ export class BotController {
   private emitFootstepCues(tick: number): void {
     for (let id = 0; id < MAX_ACTORS; id++) {
       const i = ACTOR_I32_BASE_INDEX + id * ACTOR_I32_STRIDE;
-      if (this.abi.i32[i + ActorI32.ACTIVE] === 0 || this.abi.i32[i + ActorI32.ALIVE] === 0) {
+      if (this.abi.i32[i + ActorI32.ACTIVE] !== 1 || this.abi.i32[i + ActorI32.ALIVE] !== 1) {
         continue;
       }
       const flags = this.abi.i32[i + ActorI32.FLAGS];
@@ -257,7 +295,11 @@ export class BotController {
       if (Math.hypot(vx, vy) > 135) {
         this.notifySoundEvent(
           id,
-          { x: this.abi.f32[f + ActorF32.POS_X], y: this.abi.f32[f + ActorF32.POS_Y], z: this.abi.f32[f + ActorF32.POS_Z] },
+          {
+            x: this.abi.f32[f + ActorF32.POS_X],
+            y: this.abi.f32[f + ActorF32.POS_Y],
+            z: this.abi.f32[f + ActorF32.POS_Z],
+          },
           650,
           tick,
         );
@@ -304,8 +346,9 @@ export class BotController {
         if (bot.targetActorId !== visibleEnemy) {
           bot.targetActorId = visibleEnemy;
           bot.spottedAtTick = tick;
-          bot.aimErrYaw = (Math.random() * 2 - 1) * bot.profile.aimErrorConeRad;
-          bot.aimErrPitch = (Math.random() * 2 - 1) * bot.profile.aimErrorConeRad * 0.6;
+          const cone = this.getEffectiveAimConeRad(bot);
+          bot.aimErrYaw = (Math.random() * 2 - 1) * cone;
+          bot.aimErrPitch = (Math.random() * 2 - 1) * cone * 0.6;
         }
         const ef = ACTOR_F32_BASE_INDEX + visibleEnemy * ACTOR_F32_STRIDE;
         bot.lastSeenPos = {
@@ -332,13 +375,15 @@ export class BotController {
     if (bot.state === 'ENGAGE' && bot.targetActorId >= 0) {
       const ef = ACTOR_F32_BASE_INDEX + bot.targetActorId * ACTOR_F32_STRIDE;
       const ei = ACTOR_I32_BASE_INDEX + bot.targetActorId * ACTOR_I32_STRIDE;
-      if (i32Arr[ei + ActorI32.ALIVE] === 0) {
+      if (i32Arr[ei + ActorI32.ACTIVE] !== 1 || i32Arr[ei + ActorI32.ALIVE] !== 1) {
         bot.targetActorId = -1;
         bot.state = 'ROUTE_TO_OBJECTIVE';
       } else {
-        // Aim at enemy chest/head with humanized error cone
-        const aimZ =
-          f32Arr[ef + ActorF32.POS_Z] + (bot.profile.aggression > 0.65 ? 24 : 12);
+        // Higher accuracy bots aim closer to head/upper chest; lower accuracy aims center-mass
+        const accNorm = 1 - this.getInaccuracyNorm();
+        const aimZOffset =
+          bot.profile.aggression > 0.65 ? 14 + accNorm * 12 : 10 + accNorm * 8;
+        const aimZ = f32Arr[ef + ActorF32.POS_Z] + aimZOffset;
         const dx = f32Arr[ef + ActorF32.POS_X] - eyePos.x;
         const dy = f32Arr[ef + ActorF32.POS_Y] - eyePos.y;
         const dz = aimZ - eyePos.z;
@@ -353,7 +398,6 @@ export class BotController {
         const readyToFire = tick - bot.spottedAtTick >= reactionTicks;
 
         if (readyToFire && tick >= bot.nextFireTick && bot.clipAmmo > 0) {
-          // Counter-strafe to stop before firing
           if (spdXY > 38) {
             fmove = 0;
             smove = 0;
@@ -362,7 +406,6 @@ export class BotController {
             this.fireBotWeapon(bot, eyePos, curYaw, curPitch, tick);
           }
         } else {
-          // Micro-strafe between bursts
           if (tick >= bot.strafeFlipTick) {
             bot.strafeSign *= -1;
             bot.strafeFlipTick = tick + 35 + Math.floor(Math.random() * 45);
@@ -371,7 +414,6 @@ export class BotController {
           if (horiz > 650) fmove = 180;
         }
 
-        // Low clip or low HP -> Retreat / Reload
         if (bot.clipAmmo <= 0) {
           bot.state = 'RETREAT_RELOAD';
           bot.reloadFinishTick = tick + 125;
@@ -379,14 +421,12 @@ export class BotController {
         }
       }
     } else if (bot.state === 'RETREAT_RELOAD') {
-      // Back away while reloading
       if (bot.lastSeenPos) {
         desiredYaw = Math.atan2(bot.lastSeenPos.y - pos.y, bot.lastSeenPos.x - pos.x);
       }
       fmove = -250;
       smove = bot.strafeSign * 140;
     } else if (bot.state === 'PLANT_OR_DEFUSE') {
-      // Hold duck at bombsite for 3.0s (300 ticks)
       buttons |= IN_DUCK;
       bot.objectiveProgressTicks++;
       if (bot.objectiveProgressTicks >= 300) {
@@ -395,7 +435,6 @@ export class BotController {
         this.callbacks.onObjectiveComplete?.(bot.actorId, team);
       }
     } else {
-      // ROUTE_TO_OBJECTIVE
       const navResult = this.followNavPath(bot, pos, team, tick);
       desiredYaw = navResult.yaw;
       desiredPitch = navResult.pitch;
@@ -403,7 +442,6 @@ export class BotController {
       smove = navResult.smove;
       buttons |= navResult.buttons;
 
-      // Sound-triggered alertness: glance toward heard enemy footsteps/gunfire
       if (bot.alertPos && tick < bot.alertExpireTick) {
         desiredYaw = Math.atan2(bot.alertPos.y - pos.y, bot.alertPos.x - pos.x);
       }
@@ -436,7 +474,6 @@ export class BotController {
       i32Arr[i + ActorI32.ARMOR] = 100;
     }
 
-    // Buy Scout ($2750) if affordable, otherwise keep USP .45
     if (cash >= 2750) {
       cash -= 2750;
       i32Arr[i + ActorI32.WEAPON_MASK] |= 1 << 1;
@@ -461,7 +498,7 @@ export class BotController {
     for (let id = 0; id < MAX_ACTORS; id++) {
       if (id === bot.actorId) continue;
       const oi = ACTOR_I32_BASE_INDEX + id * ACTOR_I32_STRIDE;
-      if (i32Arr[oi + ActorI32.ACTIVE] === 0 || i32Arr[oi + ActorI32.ALIVE] === 0) continue;
+      if (i32Arr[oi + ActorI32.ACTIVE] !== 1 || i32Arr[oi + ActorI32.ALIVE] !== 1) continue;
       const otherTeam = i32Arr[oi + ActorI32.TEAM] as TeamId;
       if (otherTeam === TeamId.SPEC || otherTeam === myTeam) continue;
 
@@ -475,7 +512,6 @@ export class BotController {
       const d = Math.hypot(dx, dy, dz);
       if (d >= bestDist || d < 1) continue;
 
-      // 110° FOV cone (cos 55° ≈ 0.57), widened if sound-alerted
       const dot = (dx * fwdX + dy * fwdY) / Math.max(1, Math.hypot(dx, dy));
       if (dot < 0.45 && d > 220) continue;
 
@@ -505,7 +541,13 @@ export class BotController {
     const isScout = slot === 1;
 
     const { forward, right, up } = computeAngleVectors(pitch, yaw, 0);
-    const spread = (isScout ? 0.012 : 0.025) + bot.burstShotsFired * 0.008;
+    const inacc = this.getInaccuracyNorm();
+    const baseSpread = isScout
+      ? 0.001 + inacc * 0.036 + inacc * inacc * 0.035
+      : 0.003 + inacc * 0.05 + inacc * inacc * 0.045;
+    const burstSpread = bot.burstShotsFired * (0.002 + inacc * 0.014);
+    const spread = baseSpread + burstSpread;
+
     const rx = (Math.random() * 2 - 1) * spread;
     const ry = (Math.random() * 2 - 1) * spread;
     const dx = forward.x + right.x * rx + up.x * ry;
@@ -529,19 +571,23 @@ export class BotController {
       killed = dmgRes.killed;
     }
 
+    // Re-roll small aim error after each shot so accuracy changes take effect mid-engagement
+    const cone = this.getEffectiveAimConeRad(bot);
+    bot.aimErrYaw = (Math.random() * 2 - 1) * cone;
+    bot.aimErrPitch = (Math.random() * 2 - 1) * cone * 0.6;
+
     bot.clipAmmo = Math.max(0, bot.clipAmmo - 1);
     bot.burstShotsFired++;
     if (isScout) {
-      bot.nextFireTick = tick + 125; // 1.25 s bolt cycle
+      bot.nextFireTick = tick + 125;
       bot.burstShotsFired = 0;
     } else if (bot.burstShotsFired >= 3) {
-      bot.nextFireTick = tick + 42; // Burst recoil cooldown
+      bot.nextFireTick = tick + 42;
       bot.burstShotsFired = 0;
     } else {
       bot.nextFireTick = tick + 18;
     }
 
-    // Gunfire alerts nearby enemy bots
     this.notifySoundEvent(bot.actorId, eyePos, 1800, tick);
 
     this.callbacks.onBotFired?.({
@@ -565,10 +611,15 @@ export class BotController {
     tick: number,
   ): { yaw: number; pitch: number; fmove: number; smove: number; buttons: number } {
     if (this.nav.waypoints.length === 0) {
-      return { yaw: this.abi.f32[ACTOR_F32_BASE_INDEX + bot.actorId * ACTOR_F32_STRIDE + ActorF32.YAW], pitch: 0, fmove: 0, smove: 0, buttons: 0 };
+      return {
+        yaw: this.abi.f32[ACTOR_F32_BASE_INDEX + bot.actorId * ACTOR_F32_STRIDE + ActorF32.YAW],
+        pitch: 0,
+        fmove: 0,
+        smove: 0,
+        buttons: 0,
+      };
     }
 
-    // Compute new A* path if empty or finished
     if (bot.path.length === 0 || bot.pathCursor >= bot.path.length) {
       const startWp = this.findNearestWaypoint(pos);
       const goalWp = this.pickObjectiveWaypoint(team);
@@ -594,7 +645,6 @@ export class BotController {
       bot.pathCursor++;
     }
 
-    // Edge-flag actions (jump, duck, ladder, surf_ramp)
     let buttons = 0;
     let fmove = 250;
     let smove = 0;
@@ -606,12 +656,10 @@ export class BotController {
     if (edge?.flags?.includes('duck')) buttons |= IN_DUCK;
     if (edge?.flags?.includes('ladder')) pitch = wp.z > pos.z ? -0.9 : 0.9;
     if (edge?.flags?.includes('surf_ramp')) {
-      // Release W on surf ramps and hold A/D into ramp side
       fmove = 0;
       smove = bot.strafeSign * 250;
     }
 
-    // Basic stuck recovery every 50 ticks (0.5 s)
     if (tick % 50 === 0) {
       const moved = Math.hypot(pos.x - bot.lastCheckX, pos.y - bot.lastCheckY);
       bot.lastCheckX = pos.x;
@@ -649,7 +697,6 @@ export class BotController {
     if (sites.length > 0) {
       return sites[Math.floor(Math.random() * sites.length)].id;
     }
-    // Fallback: patrol opposite team spawn or random waypoint
     const targetFlag: NavFlag = team === TeamId.T ? 'ct_spawn' : 't_spawn';
     const spawnNodes = this.nav.waypoints.filter((w) => w.flags?.includes(targetFlag));
     if (spawnNodes.length > 0) {

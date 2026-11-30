@@ -1,18 +1,50 @@
 // src/ui/MenuController.ts
 import { f32 } from '../core/constants';
-import { F32, I32, PhysicsMemoryAbi } from '../core/memoryAbi';
+import { F32, I32, MAX_ACTORS, PhysicsMemoryAbi } from '../core/memoryAbi';
 import { DEFAULT_MAP_ID, getMapById, MAP_LIST, MapId } from '../maps/mapRegistry';
+
+export const MAX_BOT_COUNT = MAX_ACTORS - 1; // Slot 0 is reserved for the local player
+
+export interface BotMatchConfig {
+  /** Whether bots are spawned in the map */
+  enabled: boolean;
+  /** Number of Counter-Terrorist bots (0..15, ctCount + tCount <= 15) */
+  ctCount: number;
+  /** Number of Terrorist bots (0..15, ctCount + tCount <= 15) */
+  tCount: number;
+  /** Bot shooting accuracy percentage [0..100] */
+  accuracyPct: number;
+}
+
+export const DEFAULT_BOT_MATCH_CONFIG: BotMatchConfig = {
+  enabled: true,
+  ctCount: 3,
+  tCount: 3,
+  accuracyPct: 60,
+};
 
 export interface MenuCallbacks {
   onPlay: () => void;
   onRestart: () => void;
   onMapSelect: (mapId: MapId) => void;
+  onBotConfigChange: (config: BotMatchConfig) => void;
   onSensitivityChange: (sens: number) => void;
   onBaseFovChange: (fov: number) => void;
   onScout260Change: (enabled: boolean) => void;
   onStrafeHudChange: (visible: boolean) => void;
   onDebugChange: (enabled: boolean) => void;
   onMuteChange: (muted: boolean) => void;
+}
+
+function clampInt(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(v)));
+}
+
+function getAccuracyTier(pct: number): { label: string; color: string } {
+  if (pct <= 25) return { label: 'EASY', color: '#4ade80' };
+  if (pct <= 55) return { label: 'NORMAL', color: '#38bdf8' };
+  if (pct <= 80) return { label: 'HARD', color: '#f59e0b' };
+  return { label: 'EXPERT', color: '#f87171' };
 }
 
 export class MenuController {
@@ -47,16 +79,33 @@ export class MenuController {
   private readonly mapButtons = new Map<MapId, HTMLButtonElement>();
   private mapDescEl: HTMLElement | null = null;
 
+  private botConfig: BotMatchConfig;
+  private tgBotsEnabled: HTMLInputElement | null = null;
+  private slCtBots: HTMLInputElement | null = null;
+  private slTBots: HTMLInputElement | null = null;
+  private slBotAcc: HTMLInputElement | null = null;
+  private valCtBots: HTMLElement | null = null;
+  private valTBots: HTMLElement | null = null;
+  private valBotAcc: HTMLElement | null = null;
+  private botTotalBadge: HTMLElement | null = null;
+  private botSlidersWrap: HTMLElement | null = null;
+
   constructor(
     abi: PhysicsMemoryAbi,
     callbacks: MenuCallbacks,
     initialMapId: MapId = DEFAULT_MAP_ID,
+    initialBotConfig: Partial<BotMatchConfig> = {},
   ) {
     this.abi = abi;
     this.callbacks = callbacks;
     this.selectedMapId = initialMapId;
+    this.botConfig = this.normalizeBotConfig({
+      ...DEFAULT_BOT_MATCH_CONFIG,
+      ...initialBotConfig,
+    });
 
     this.mountMapSelector();
+    this.mountBotConfigPanel();
 
     this.btnDefault.addEventListener('click', () => this.applyPreset('default'));
     this.btnHardcore.addEventListener('click', () => this.applyPreset('hardcore'));
@@ -108,6 +157,26 @@ export class MenuController {
       ?.addEventListener('click', () => this.callbacks.onRestart());
   }
 
+  private normalizeBotConfig(raw: BotMatchConfig, prioritize?: 'ct' | 't'): BotMatchConfig {
+    let ctCount = clampInt(raw.ctCount, 0, MAX_BOT_COUNT);
+    let tCount = clampInt(raw.tCount, 0, MAX_BOT_COUNT);
+
+    if (ctCount + tCount > MAX_BOT_COUNT) {
+      if (prioritize === 'ct') {
+        tCount = MAX_BOT_COUNT - ctCount;
+      } else {
+        ctCount = MAX_BOT_COUNT - tCount;
+      }
+    }
+
+    return {
+      enabled: Boolean(raw.enabled),
+      ctCount,
+      tCount,
+      accuracyPct: clampInt(raw.accuracyPct, 0, 100),
+    };
+  }
+
   private mountMapSelector(): void {
     let container = document.getElementById('map-selector');
     if (!container) {
@@ -118,7 +187,7 @@ export class MenuController {
       container = document.createElement('div');
       container.id = 'map-selector';
       container.style.cssText =
-        'display:flex;flex-direction:column;gap:8px;margin-bottom:14px;padding:10px 12px;' +
+        'display:flex;flex-direction:column;gap:8px;margin-bottom:10px;padding:10px 12px;' +
         'border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);';
       host.insertBefore(container, playBtn);
     }
@@ -159,6 +228,195 @@ export class MenuController {
     container.appendChild(this.mapDescEl);
 
     this.setSelectedMap(this.selectedMapId);
+  }
+
+  private mountBotConfigPanel(): void {
+    let container = document.getElementById('bot-config-panel');
+    if (!container) {
+      const playBtn = document.getElementById('btn-play');
+      const host = playBtn?.parentElement;
+      if (!host) return;
+
+      container = document.createElement('div');
+      container.id = 'bot-config-panel';
+      container.style.cssText =
+        'display:flex;flex-direction:column;gap:8px;margin-bottom:14px;padding:10px 12px;' +
+        'border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);';
+      host.insertBefore(container, playBtn);
+    }
+
+    container.innerHTML = '';
+
+    // Header row: title + total slot badge + enable toggle
+    const header = document.createElement('div');
+    header.style.cssText =
+      'display:flex;justify-content:space-between;align-items:center;gap:8px;' +
+      'font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8;font-weight:700;';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = 'BOT MATCH';
+    this.botTotalBadge = document.createElement('span');
+    this.botTotalBadge.id = 'bot-total-badge';
+    this.botTotalBadge.style.cssText = 'font-size:10px;color:#38bdf8;';
+    titleWrap.append(titleSpan, this.botTotalBadge);
+
+    const toggleLabel = document.createElement('label');
+    toggleLabel.style.cssText =
+      'display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#e2e8f0;font-size:11px;';
+    this.tgBotsEnabled = document.createElement('input');
+    this.tgBotsEnabled.type = 'checkbox';
+    this.tgBotsEnabled.id = 'tg-bots-enabled';
+    this.tgBotsEnabled.style.cssText = 'cursor:pointer;accent-color:#38bdf8;';
+    const toggleText = document.createElement('span');
+    toggleText.textContent = 'WITH BOTS';
+    toggleLabel.append(this.tgBotsEnabled, toggleText);
+
+    header.append(titleWrap, toggleLabel);
+    container.appendChild(header);
+
+    // Sliders wrapper (dimmed & disabled when bots are OFF)
+    this.botSlidersWrap = document.createElement('div');
+    this.botSlidersWrap.style.cssText =
+      'display:flex;flex-direction:column;gap:7px;transition:opacity 0.15s ease;';
+    container.appendChild(this.botSlidersWrap);
+
+    const makeSliderRow = (
+      id: string,
+      label: string,
+      min: number,
+      max: number,
+      step: number,
+      accent: string,
+    ): { input: HTMLInputElement; valEl: HTMLElement } => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;flex-direction:column;gap:3px;';
+
+      const top = document.createElement('div');
+      top.style.cssText =
+        'display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#cbd5e1;';
+      const lbl = document.createElement('span');
+      lbl.textContent = label;
+      const valEl = document.createElement('span');
+      valEl.id = `val-${id}`;
+      valEl.style.cssText = `font-weight:700;font-variant-numeric:tabular-nums;color:${accent};`;
+      top.append(lbl, valEl);
+
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.id = `sl-${id}`;
+      input.min = String(min);
+      input.max = String(max);
+      input.step = String(step);
+      input.style.cssText = `width:100%;margin:0;cursor:pointer;accent-color:${accent};`;
+
+      row.append(top, input);
+      this.botSlidersWrap!.appendChild(row);
+      return { input, valEl };
+    };
+
+    const ctRow = makeSliderRow('ct-bots', 'CT Bots', 0, MAX_BOT_COUNT, 1, '#38bdf8');
+    this.slCtBots = ctRow.input;
+    this.valCtBots = ctRow.valEl;
+
+    const tRow = makeSliderRow('t-bots', 'T Bots', 0, MAX_BOT_COUNT, 1, '#f59e0b');
+    this.slTBots = tRow.input;
+    this.valTBots = tRow.valEl;
+
+    const accRow = makeSliderRow('bot-accuracy', 'Bot Shooting Accuracy', 0, 100, 5, '#4ade80');
+    this.slBotAcc = accRow.input;
+    this.valBotAcc = accRow.valEl;
+
+    this.tgBotsEnabled.addEventListener('change', () => {
+      this.botConfig = this.normalizeBotConfig({
+        ...this.botConfig,
+        enabled: this.tgBotsEnabled!.checked,
+      });
+      this.syncBotConfigUi();
+      this.callbacks.onBotConfigChange(this.getBotConfig());
+    });
+
+    this.slCtBots.addEventListener('input', () => {
+      this.botConfig = this.normalizeBotConfig(
+        { ...this.botConfig, ctCount: Number(this.slCtBots!.value) },
+        'ct',
+      );
+      this.syncBotConfigUi();
+      this.callbacks.onBotConfigChange(this.getBotConfig());
+    });
+
+    this.slTBots.addEventListener('input', () => {
+      this.botConfig = this.normalizeBotConfig(
+        { ...this.botConfig, tCount: Number(this.slTBots!.value) },
+        't',
+      );
+      this.syncBotConfigUi();
+      this.callbacks.onBotConfigChange(this.getBotConfig());
+    });
+
+    this.slBotAcc.addEventListener('input', () => {
+      this.botConfig = this.normalizeBotConfig({
+        ...this.botConfig,
+        accuracyPct: Number(this.slBotAcc!.value),
+      });
+      this.syncBotConfigUi();
+      this.callbacks.onBotConfigChange(this.getBotConfig());
+    });
+
+    this.syncBotConfigUi();
+  }
+
+  private syncBotConfigUi(): void {
+    const { enabled, ctCount, tCount, accuracyPct } = this.botConfig;
+    const total = ctCount + tCount;
+    const tier = getAccuracyTier(accuracyPct);
+
+    if (this.tgBotsEnabled) this.tgBotsEnabled.checked = enabled;
+    if (this.slCtBots) {
+      this.slCtBots.value = String(ctCount);
+      this.slCtBots.disabled = !enabled;
+    }
+    if (this.slTBots) {
+      this.slTBots.value = String(tCount);
+      this.slTBots.disabled = !enabled;
+    }
+    if (this.slBotAcc) {
+      this.slBotAcc.value = String(accuracyPct);
+      this.slBotAcc.disabled = !enabled;
+      this.slBotAcc.style.accentColor = tier.color;
+    }
+
+    if (this.valCtBots) this.valCtBots.textContent = `${ctCount} CT`;
+    if (this.valTBots) this.valTBots.textContent = `${tCount} T`;
+    if (this.valBotAcc) {
+      this.valBotAcc.textContent = `${accuracyPct}% • ${tier.label}`;
+      this.valBotAcc.style.color = tier.color;
+    }
+
+    if (this.botTotalBadge) {
+      this.botTotalBadge.textContent = enabled
+        ? `${total}/${MAX_BOT_COUNT} SLOTS`
+        : 'SOLO (NO BOTS)';
+      this.botTotalBadge.style.color = enabled ? '#38bdf8' : '#64748b';
+    }
+
+    if (this.botSlidersWrap) {
+      this.botSlidersWrap.style.opacity = enabled ? '1' : '0.42';
+      this.botSlidersWrap.style.pointerEvents = enabled ? 'auto' : 'none';
+    }
+  }
+
+  public getBotConfig(): BotMatchConfig {
+    return { ...this.botConfig };
+  }
+
+  public setBotConfig(partial: Partial<BotMatchConfig>): void {
+    this.botConfig = this.normalizeBotConfig({
+      ...this.botConfig,
+      ...partial,
+    });
+    this.syncBotConfigUi();
   }
 
   public setSelectedMap(mapId: MapId): void {
@@ -204,6 +462,8 @@ export class MenuController {
     this.btnDefault.classList.toggle('active', isDef);
     this.btnHardcore.classList.toggle('active', isHc);
     this.presetInd.textContent = isDef ? 'DEFAULT' : isHc ? 'HARDCORE' : 'CUSTOM';
+
+    this.syncBotConfigUi();
   }
 
   private applyPreset(name: 'default' | 'hardcore'): void {

@@ -57,7 +57,11 @@ import {
   SubsystemTelemetry,
 } from '../ui/HudController';
 import { CombatHudOverlay } from '../ui/CombatHudOverlay';
-import { MenuController } from '../ui/MenuController';
+import {
+  BotMatchConfig,
+  DEFAULT_BOT_MATCH_CONFIG,
+  MenuController,
+} from '../ui/MenuController';
 
 /** Optional subsystem & combat/nav hooks provided by extended maps */
 interface SubsystemMapExtensions {
@@ -110,9 +114,9 @@ export class SurfApp {
   private bots!: BotController;
   private matchManager!: TeamMatchManager;
 
-  // T vs. CT match state & HUD telemetry
+  // T vs. CT match state & bot configuration
   private playerTeam: TeamId = TeamId.CT;
-  private botsPerTeam = 3;
+  private botConfig: BotMatchConfig = { ...DEFAULT_BOT_MATCH_CONFIG };
   private roundRestartAtTick = 0;
   private readonly actorNames: string[] = [
     'YOU',
@@ -241,6 +245,7 @@ export class SurfApp {
           this.input.requestLock();
         },
         onMapSelect: (mapId) => this.loadMap(mapId),
+        onBotConfigChange: (config) => this.handleBotConfigChange(config),
         onSensitivityChange: (sens) => {
           this.input.sensitivity = sens;
         },
@@ -261,6 +266,7 @@ export class SurfApp {
         onMuteChange: (muted) => this.audio.setMuted(muted),
       },
       initialMapId,
+      this.botConfig,
     );
 
     this.loadMap(initialMapId, initialMap, false);
@@ -268,6 +274,43 @@ export class SurfApp {
     window.addEventListener('keydown', this.handleSandboxHotkey);
     window.addEventListener('keyup', this.handleSandboxKeyup);
     this.menu.syncAll();
+  }
+
+  private handleBotConfigChange(config: BotMatchConfig): void {
+    const prev = this.botConfig;
+    const rosterChanged =
+      config.enabled !== prev.enabled ||
+      config.ctCount !== prev.ctCount ||
+      config.tCount !== prev.tCount;
+
+    this.botConfig = { ...config };
+    this.matchActive = config.enabled;
+    this.bots?.setAccuracy(config.accuracyPct);
+
+    if (!this.matchManager || !this.physics) return;
+
+    if (rosterChanged) {
+      this.roundRestartAtTick = 0;
+      this.roundTimerSec = 115;
+      this.roundPhase = 'LIVE';
+      this.actorKills.fill(0);
+      this.actorDeaths.fill(0);
+      this.physics.restoreVitals();
+
+      const pSpawn = this.matchManager.configure(
+        {
+          tSpawns: this.currentMapData.tSpawns,
+          ctSpawns: this.currentMapData.ctSpawns,
+          fallbackSpawn: this.currentMapData.spawn,
+        },
+        this.playerTeam,
+        this.botConfig,
+      );
+      this.weapons?.resetLoadout();
+      this.input.resetView(pSpawn.yaw, pSpawn.pitch);
+      this.renderer?.syncActors(this.abi, 0, this.physics.solidTeammates);
+      this.nameplates?.sync(this.abi, this.actorNames, 0);
+    }
   }
 
   public loadMap(mapId: MapId, prebuilt?: MapBuildResult, announce = true): void {
@@ -291,6 +334,7 @@ export class SurfApp {
     this.roundNumber = 1;
     this.roundTimerSec = 115;
     this.roundPhase = 'LIVE';
+    this.matchActive = this.botConfig.enabled;
     this.actorKills.fill(0);
     this.actorDeaths.fill(0);
     this.runTracker.reset();
@@ -368,16 +412,16 @@ export class SurfApp {
           }
         },
         onActorExplosionKill: (killerId, victimId) => {
-                  this.matchManager.awardFrag(killerId);
-                  this.recordKill(killerId, victimId, 'HE GRENADE', false);
-                  if (killerId === 0) {
-                    this.combatHud.triggerHitMarker(true, true);
-                    this.hud.showToast(
-                      `ELIMINATED ${this.getActorName(victimId)} [HE GRENADE]  (+$300)`,
-                      'rgba(249, 115, 22, 0.95)',
-                    );
-                  }
-                },
+          this.matchManager.awardFrag(killerId);
+          this.recordKill(killerId, victimId, 'HE GRENADE', false);
+          if (killerId === 0) {
+            this.combatHud.triggerHitMarker(true, true);
+            this.hud.showToast(
+              `ELIMINATED ${this.getActorName(victimId)} [HE GRENADE]  (+$300)`,
+              'rgba(249, 115, 22, 0.95)',
+            );
+          }
+        },
         onPlayerDamage: (amount, source, bloodLostMl) => {
           this.audio.playPlayerHurt(amount);
           this.hud.flashScreen('rgba(220, 38, 38, 0.48)');
@@ -514,6 +558,7 @@ export class SurfApp {
       },
     });
     this.bots.setNavGraph(mapData.navGraph ?? this.buildFallbackNavGraph(mapData.spawn));
+    this.bots.setAccuracy(this.botConfig.accuracyPct);
 
     // Initialize T vs. CT round & team match manager
     this.matchManager = new TeamMatchManager(this.abi, this.physics, this.bots, {
@@ -521,6 +566,7 @@ export class SurfApp {
       ctSpawns: mapData.ctSpawns,
       fallbackSpawn: mapData.spawn,
     });
+    this.matchManager.resetScores();
 
     this.weapons = new WeaponSystem(
       this.abi,
@@ -557,25 +603,25 @@ export class SurfApp {
     );
 
     this.physics.teleportToSpawn(false);
-    this.matchManager.configure(
+    const pSpawn = this.matchManager.configure(
       {
         tSpawns: mapData.tSpawns,
         ctSpawns: mapData.ctSpawns,
         fallbackSpawn: mapData.spawn,
       },
       this.playerTeam,
-      this.botsPerTeam,
+      this.botConfig,
     );
     this.weapons.resetLoadout();
-    this.input.resetView(mapData.spawn.yaw, mapData.spawn.pitch);
+    this.input.resetView(pSpawn.yaw, pSpawn.pitch);
     this.menu.setSelectedMap(mapId);
 
     if (announce) {
       const teamLabel = this.playerTeam === TeamId.CT ? 'CT' : 'T';
-      this.hud.showToast(
-        `LOADED ${def.name.toUpperCase()}  •  TEAM ${teamLabel} (${this.botsPerTeam}v${this.botsPerTeam})  •  [M] SWAP TEAM  •  [F3] SCOREBOARD`,
-        'rgba(56,189,248,0.85)',
-      );
+      const botSummary = this.botConfig.enabled
+        ? `TEAM ${teamLabel} (${this.botConfig.ctCount} CT vs ${this.botConfig.tCount} T • ${this.botConfig.accuracyPct}% ACC)  •  [M] SWAP TEAM  •  [F3] SCOREBOARD`
+        : 'SOLO MODE (NO BOTS)  •  [ESC] BOT SETTINGS';
+      this.hud.showToast(`LOADED ${def.name.toUpperCase()}  •  ${botSummary}`, 'rgba(56,189,248,0.85)');
     }
   }
 
@@ -763,9 +809,9 @@ export class SurfApp {
     this.physics.restoreVitals();
     this.resetSubsystemsAndProps();
     this.physics.teleportToSpawn(false);
-    this.matchManager.startNewRound(this.abi.i32[I32.TICK]);
+    const pSpawn = this.matchManager.startNewRound(this.abi.i32[I32.TICK]);
     this.weapons.resetLoadout();
-    this.input.resetView(this.currentMapData.spawn.yaw, this.currentMapData.spawn.pitch);
+    this.input.resetView(pSpawn.yaw, pSpawn.pitch);
     this.hud.showToast('FULL RUN, BOTS, PROPS & SUBSYSTEMS RESET', 'rgba(245,158,11,0.65)');
   }
 
@@ -1027,16 +1073,17 @@ export class SurfApp {
       this.roundTimerSec = 115;
       this.roundPhase = 'LIVE';
       this.physics.restoreVitals();
-      this.matchManager.configure(
+      const pSpawn = this.matchManager.configure(
         {
           tSpawns: this.currentMapData.tSpawns,
           ctSpawns: this.currentMapData.ctSpawns,
           fallbackSpawn: this.currentMapData.spawn,
         },
         this.playerTeam,
-        this.botsPerTeam,
+        this.botConfig,
       );
       this.weapons.resetLoadout();
+      this.input.resetView(pSpawn.yaw, pSpawn.pitch);
       this.audio.playWeaponSwitch();
       this.hud.showToast(
         this.playerTeam === TeamId.CT
@@ -1284,14 +1331,20 @@ export class SurfApp {
 
     const preXY = Math.hypot(vf[F32.VEL_X], vf[F32.VEL_Y]);
     const tick = vi[I32.TICK];
+    const hasBots =
+      this.botConfig.enabled && (this.botConfig.ctCount > 0 || this.botConfig.tCount > 0);
 
     const t0 = performance.now();
     // 1. Write bot ActorInputCmds before stepping simulation
-    this.bots.stepTick(tick);
+    if (hasBots) {
+      this.bots.stepTick(tick);
+    }
     // 2. Step Actor 0 + VPhysics subsystems
     this.physics.simulateTick();
     // 3. Step bot actors through GoldSrc CGameMovement + resolve solid PvP hulls / boosting
-    this.physics.simulateAllBotsAndPvp();
+    if (hasBots) {
+      this.physics.simulateAllBotsAndPvp();
+    }
     const dtSim = performance.now() - t0;
     this.simMsAvg = this.simMsAvg * 0.92 + dtSim * 0.08;
 
@@ -1309,8 +1362,9 @@ export class SurfApp {
         this.roundPhase = 'LIVE';
         this.physics.restoreVitals();
         this.resetSubsystemsAndProps();
-        this.matchManager.startNewRound(nextTick);
+        const pSpawn = this.matchManager.startNewRound(nextTick);
         this.weapons.resetLoadout();
+        this.input.resetView(pSpawn.yaw, pSpawn.pitch);
         this.hud.showToast('NEW ROUND — LIVE!', 'rgba(52, 211, 153, 0.85)');
       }
     } else {

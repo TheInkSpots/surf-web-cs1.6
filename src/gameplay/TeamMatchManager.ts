@@ -9,6 +9,7 @@ import {
 } from '../core/memoryAbi';
 import { GoldSrcPhysicsEngine, SpawnPoint } from '../physics/GoldSrcPhysicsEngine';
 import { BotController } from './BotController';
+import { BotMatchConfig, DEFAULT_BOT_MATCH_CONFIG } from '../ui/MenuController';
 
 export interface TeamSpawnConfig {
   tSpawns?: SpawnPoint[];
@@ -35,7 +36,7 @@ export class TeamMatchManager {
   private ctScore = 0;
   private roundNumber = 1;
   private roundEndTick = 0;
-  private botsPerTeam = 3;
+  private botConfig: BotMatchConfig = { ...DEFAULT_BOT_MATCH_CONFIG };
   private playerTeam: TeamId = TeamId.CT;
 
   constructor(
@@ -50,40 +51,80 @@ export class TeamMatchManager {
     this.spawns = spawns;
   }
 
-  public configure(spawns: TeamSpawnConfig, playerTeam: TeamId, botsPerTeam = 3): void {
-    this.spawns = spawns;
-    this.playerTeam = playerTeam;
-    this.botsPerTeam = Math.max(0, Math.min(7, botsPerTeam));
-    this.startNewRound(0);
+  public resetScores(): void {
+    this.tScore = 0;
+    this.ctScore = 0;
+    this.roundNumber = 1;
   }
 
-  public startNewRound(currentTick: number): void {
+  public configure(
+    spawns: TeamSpawnConfig,
+    playerTeam: TeamId,
+    botConfig: BotMatchConfig = DEFAULT_BOT_MATCH_CONFIG,
+  ): SpawnPoint {
+    this.spawns = spawns;
+    this.playerTeam = playerTeam;
+    this.botConfig = { ...botConfig };
+    this.bots.setAccuracy(this.botConfig.accuracyPct);
+    return this.startNewRound(0);
+  }
+
+  public startNewRound(currentTick: number): SpawnPoint {
     this.bots.clearBots();
+    this.bots.setAccuracy(this.botConfig.accuracyPct);
     this.roundEndTick = currentTick + 115 * 100; // 1:55 round timer at 100 Hz
 
-    // Deactivate all slots first
+    // Deactivate and clear all actor slots first
     for (let id = 0; id < MAX_ACTORS; id++) {
-      this.abi.i32[ACTOR_I32_BASE_INDEX + id * ACTOR_I32_STRIDE + ActorI32.ACTIVE] = 0;
+      const idx = ACTOR_I32_BASE_INDEX + id * ACTOR_I32_STRIDE;
+      this.abi.i32[idx + ActorI32.ACTIVE] = 0;
+      this.abi.i32[idx + ActorI32.ALIVE] = 0;
+      this.abi.i32[idx + ActorI32.IS_BOT] = 0;
+      this.abi.i32[idx + ActorI32.TEAM] = TeamId.SPEC;
     }
 
-    // Slot 0 = Local player
+    // Slot 0 = Local human player
     const pSpawn = this.pickSpawn(this.playerTeam, 0);
-    this.physics.spawnActor(0, this.playerTeam, pSpawn, false, { cash: 1600, armor: 100, helmet: true });
+    this.physics.spawnActor(0, this.playerTeam, pSpawn, false, {
+      cash: 1600,
+      armor: 100,
+      helmet: true,
+    });
+
+    // Solo mode (without bots): leave slots 1..15 inactive
+    if (!this.botConfig.enabled) {
+      return pSpawn;
+    }
 
     let nextId = 1;
-    // Populate Terrorist bots
-    const tCount = this.playerTeam === TeamId.T ? Math.max(0, this.botsPerTeam - 1) : this.botsPerTeam;
-    for (let k = 0; k < tCount && nextId < MAX_ACTORS; k++, nextId++) {
-      this.physics.spawnActor(nextId, TeamId.T, this.pickSpawn(TeamId.T, k + 1), true, { cash: 3200 });
+
+    // Populate exact Terrorist bot count configured in menu
+    const tSpawnOffset = this.playerTeam === TeamId.T ? 1 : 0;
+    for (let k = 0; k < this.botConfig.tCount && nextId < MAX_ACTORS; k++, nextId++) {
+      this.physics.spawnActor(
+        nextId,
+        TeamId.T,
+        this.pickSpawn(TeamId.T, k + tSpawnOffset),
+        true,
+        { cash: 3200 },
+      );
       this.bots.registerBot(nextId);
     }
 
-    // Populate Counter-Terrorist bots
-    const ctCount = this.playerTeam === TeamId.CT ? Math.max(0, this.botsPerTeam - 1) : this.botsPerTeam;
-    for (let k = 0; k < ctCount && nextId < MAX_ACTORS; k++, nextId++) {
-      this.physics.spawnActor(nextId, TeamId.CT, this.pickSpawn(TeamId.CT, k + 1), true, { cash: 3200 });
+    // Populate exact Counter-Terrorist bot count configured in menu
+    const ctSpawnOffset = this.playerTeam === TeamId.CT ? 1 : 0;
+    for (let k = 0; k < this.botConfig.ctCount && nextId < MAX_ACTORS; k++, nextId++) {
+      this.physics.spawnActor(
+        nextId,
+        TeamId.CT,
+        this.pickSpawn(TeamId.CT, k + ctSpawnOffset),
+        true,
+        { cash: 3200 },
+      );
       this.bots.registerBot(nextId);
     }
+
+    return pSpawn;
   }
 
   public awardFrag(killerId: number): void {
@@ -100,7 +141,7 @@ export class TeamMatchManager {
 
     for (let id = 0; id < MAX_ACTORS; id++) {
       const i = ACTOR_I32_BASE_INDEX + id * ACTOR_I32_STRIDE;
-      if (this.abi.i32[i + ActorI32.ACTIVE] === 0) continue;
+      if (this.abi.i32[i + ActorI32.ACTIVE] !== 1) continue;
       const team = this.abi.i32[i + ActorI32.TEAM] as TeamId;
       const alive = this.abi.i32[i + ActorI32.ALIVE] === 1;
       if (team === TeamId.T) {
@@ -113,7 +154,7 @@ export class TeamMatchManager {
     }
 
     let winner: TeamId | null = null;
-    if (tTotal > 0 && ctTotal > 0) {
+    if (this.botConfig.enabled && tTotal > 0 && ctTotal > 0) {
       if (tAlive === 0) winner = TeamId.CT;
       else if (ctAlive === 0) winner = TeamId.T;
       else if (currentTick >= this.roundEndTick) winner = TeamId.CT;

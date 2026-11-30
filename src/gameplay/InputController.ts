@@ -239,7 +239,7 @@ export class InputController {
     }
 
     if (!this.isPointerLocked) return;
-console.log('[input]', e.code, e.key, 'hasCb:', Boolean(this.callbacks.onSelectWeapon));
+      //console.log('[input]', e.code, e.key, 'hasCb:', Boolean(this.callbacks.onSelectWeapon));
     switch (e.code) {
       case 'KeyW':
         this.keys.w = true;
