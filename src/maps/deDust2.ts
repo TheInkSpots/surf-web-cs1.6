@@ -327,42 +327,42 @@ export function buildDeDust2(): Dust2MapBuildResult {
   // NAV GRAPH FOR BOT PATHFINDING (ALL EDGES AXIS-ALIGNED THROUGH DOORWAYS)
   // =========================================================================
   const waypoints: NavWaypoint[] = [
-    // CT Spawn & Mid-North
-    { id: 0, x: 80, y: 1460, z: 38, radius: 56, flags: ['ct_spawn'], edges: [{ to: 1 }, { to: 21 }] },
-    { id: 1, x: 0, y: 860, z: 38, radius: 52, flags: ['mid'], edges: [{ to: 0 }, { to: 2 }, { to: 20 }] },
-    { id: 2, x: 0, y: 440, z: 38, radius: 44, flags: ['mid'], edges: [{ to: 1 }, { to: 3 }] },
-    { id: 3, x: -160, y: 0, z: 38, radius: 52, flags: ['mid'], edges: [{ to: 2 }, { to: 4 }, { to: 14 }, { to: 17 }] },
-    { id: 4, x: 0, y: -960, z: 38, radius: 52, flags: ['mid'], edges: [{ to: 3 }, { to: 5 }, { to: 14 }] },
+      // CT Spawn & Mid-North
+      { id: 0, x: 80, y: 1460, z: 38, radius: 56, flags: ['ct_spawn'], edges: [{ to: 1 }, { to: 21 }] },
+      { id: 1, x: 0, y: 860, z: 38, radius: 52, flags: [], edges: [{ to: 0 }, { to: 2 }, { to: 20 }] },
+      { id: 2, x: 0, y: 440, z: 38, radius: 44, flags: [], edges: [{ to: 1 }, { to: 3 }] },
+      { id: 3, x: -160, y: 0, z: 38, radius: 52, flags: [], edges: [{ to: 2 }, { to: 4 }, { to: 14 }, { to: 17 }] },
+      { id: 4, x: 0, y: -960, z: 38, radius: 52, flags: [], edges: [{ to: 3 }, { to: 5 }, { to: 14 }] },
 
-    // T Spawn & 3 Exit Stairs
-    { id: 5, x: 0, y: -1340, z: 166, radius: 60, flags: ['t_spawn'], edges: [{ to: 4 }, { to: 6 }, { to: 15 }] },
-    { id: 6, x: 420, y: -1430, z: 166, radius: 48, flags: ['t_spawn'], edges: [{ to: 5 }, { to: 7 }] },
-    { id: 7, x: 1000, y: -1430, z: 38, radius: 56, flags: ['t_spawn'], edges: [{ to: 6 }, { to: 8 }] },
+      // T Spawn & 3 Exit Stairs
+      { id: 5, x: 0, y: -1340, z: 166, radius: 60, flags: ['t_spawn'], edges: [{ to: 4 }, { to: 6 }, { to: 15 }] },
+      { id: 6, x: 420, y: -1430, z: 166, radius: 48, flags: ['t_spawn'], edges: [{ to: 5 }, { to: 7 }] },
+      { id: 7, x: 1000, y: -1430, z: 38, radius: 56, flags: ['t_spawn'], edges: [{ to: 6 }, { to: 8 }] },
 
-    // Long A -> Bombsite A
-    { id: 8, x: 1000, y: -780, z: 38, radius: 48, flags: [], edges: [{ to: 7 }, { to: 9 }] },
-    { id: 9, x: 1280, y: -780, z: 38, radius: 48, flags: [], edges: [{ to: 8 }, { to: 10 }] },
-    { id: 10, x: 1320, y: -220, z: 38, radius: 56, flags: [], edges: [{ to: 9 }, { to: 11 }] },
-    { id: 11, x: 1400, y: 660, z: 38, radius: 56, flags: [], edges: [{ to: 10 }, { to: 12 }] },
-    { id: 12, x: 1400, y: 1120, z: 166, radius: 64, flags: ['bombsite_a'], edges: [{ to: 11 }, { to: 13 }, { to: 22 }] },
-    { id: 13, x: 960, y: 1060, z: 166, radius: 60, flags: ['bombsite_a'], edges: [{ to: 12 }, { to: 22 }, { to: 23 }] },
+      // Long A -> Bombsite A
+      { id: 8, x: 1000, y: -780, z: 38, radius: 48, flags: [], edges: [{ to: 7 }, { to: 9 }] },
+      { id: 9, x: 1280, y: -780, z: 38, radius: 48, flags: [], edges: [{ to: 8 }, { to: 10 }] },
+      { id: 10, x: 1320, y: -220, z: 38, radius: 56, flags: [], edges: [{ to: 9 }, { to: 11 }] },
+      { id: 11, x: 1400, y: 660, z: 38, radius: 56, flags: [], edges: [{ to: 10 }, { to: 12 }] },
+      { id: 12, x: 1400, y: 1120, z: 166, radius: 64, flags: ['bombsite'], edges: [{ to: 11 }, { to: 13 }, { to: 22 }] },
+      { id: 13, x: 960, y: 1060, z: 166, radius: 60, flags: ['bombsite'], edges: [{ to: 12 }, { to: 22 }, { to: 23 }] },
 
-    // Catwalk / Short A
-    { id: 14, x: 250, y: -340, z: 38, radius: 44, flags: ['mid'], edges: [{ to: 3 }, { to: 4 }, { to: 23 }] },
+      // Catwalk / Short A
+      { id: 14, x: 250, y: -340, z: 38, radius: 44, flags: [], edges: [{ to: 3 }, { to: 4 }, { to: 23 }] },
 
-    // B Tunnels -> Bombsite B -> B Doors
-    { id: 15, x: -420, y: -1430, z: 166, radius: 48, flags: ['t_spawn'], edges: [{ to: 5 }, { to: 16 }] },
-    { id: 16, x: -1300, y: -1430, z: 38, radius: 56, flags: ['t_spawn'], edges: [{ to: 15 }, { to: 18 }] },
-    { id: 17, x: -680, y: 0, z: 38, radius: 48, flags: [], edges: [{ to: 3 }, { to: 18 }] },
-    { id: 18, x: -1320, y: 0, z: 38, radius: 56, flags: [], edges: [{ to: 16 }, { to: 17 }, { to: 19 }] },
-    { id: 19, x: -1320, y: 680, z: 38, radius: 64, flags: ['bombsite_b'], edges: [{ to: 18 }, { to: 20 }] },
-    { id: 20, x: -680, y: 840, z: 38, radius: 56, flags: ['bombsite_b'], edges: [{ to: 19 }, { to: 1 }] },
+      // B Tunnels -> Bombsite B -> B Doors
+      { id: 15, x: -420, y: -1430, z: 166, radius: 48, flags: ['t_spawn'], edges: [{ to: 5 }, { to: 16 }] },
+      { id: 16, x: -1300, y: -1430, z: 38, radius: 56, flags: ['t_spawn'], edges: [{ to: 15 }, { to: 18 }] },
+      { id: 17, x: -680, y: 0, z: 38, radius: 48, flags: [], edges: [{ to: 3 }, { to: 18 }] },
+      { id: 18, x: -1320, y: 0, z: 38, radius: 56, flags: [], edges: [{ to: 16 }, { to: 17 }, { to: 19 }] },
+      { id: 19, x: -1320, y: 680, z: 38, radius: 64, flags: ['bombsite'], edges: [{ to: 18 }, { to: 20 }] },
+      { id: 20, x: -680, y: 840, z: 38, radius: 56, flags: ['bombsite'], edges: [{ to: 19 }, { to: 1 }] },
 
-    // CT A-Ramp & Catwalk Bridge Connectors
-    { id: 21, x: 360, y: 1260, z: 38, radius: 48, flags: ['ct_spawn'], edges: [{ to: 0 }, { to: 22 }] },
-    { id: 22, x: 740, y: 1260, z: 166, radius: 52, flags: ['bombsite_a'], edges: [{ to: 21 }, { to: 12 }, { to: 13 }] },
-    { id: 23, x: 260, y: 800, z: 166, radius: 48, flags: [], edges: [{ to: 14 }, { to: 13 }] },
-  ];
+      // CT A-Ramp & Catwalk Bridge Connectors
+      { id: 21, x: 360, y: 1260, z: 38, radius: 48, flags: ['ct_spawn'], edges: [{ to: 0 }, { to: 22 }] },
+      { id: 22, x: 740, y: 1260, z: 166, radius: 52, flags: ['bombsite'], edges: [{ to: 21 }, { to: 12 }, { to: 13 }] },
+      { id: 23, x: 260, y: 800, z: 166, radius: 48, flags: [], edges: [{ to: 14 }, { to: 13 }] },
+    ];
 
   const navGraph: MapNavGraph = { waypoints };
 
