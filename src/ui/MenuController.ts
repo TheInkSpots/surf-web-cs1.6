@@ -247,7 +247,6 @@ export class MenuController {
 
     container.innerHTML = '';
 
-    // Header row: title + total slot badge + enable toggle
     const header = document.createElement('div');
     header.style.cssText =
       'display:flex;justify-content:space-between;align-items:center;gap:8px;' +
@@ -276,7 +275,6 @@ export class MenuController {
     header.append(titleWrap, toggleLabel);
     container.appendChild(header);
 
-    // Sliders wrapper (dimmed & disabled when bots are OFF)
     this.botSlidersWrap = document.createElement('div');
     this.botSlidersWrap.style.cssText =
       'display:flex;flex-direction:column;gap:7px;transition:opacity 0.15s ease;';
@@ -337,32 +335,38 @@ export class MenuController {
       this.callbacks.onBotConfigChange(this.getBotConfig());
     });
 
-    this.slCtBots.addEventListener('input', () => {
+    const handleCtChange = () => {
       this.botConfig = this.normalizeBotConfig(
         { ...this.botConfig, ctCount: Number(this.slCtBots!.value) },
         'ct',
       );
       this.syncBotConfigUi();
       this.callbacks.onBotConfigChange(this.getBotConfig());
-    });
+    };
+    this.slCtBots.addEventListener('input', handleCtChange);
+    this.slCtBots.addEventListener('change', handleCtChange);
 
-    this.slTBots.addEventListener('input', () => {
+    const handleTChange = () => {
       this.botConfig = this.normalizeBotConfig(
         { ...this.botConfig, tCount: Number(this.slTBots!.value) },
         't',
       );
       this.syncBotConfigUi();
       this.callbacks.onBotConfigChange(this.getBotConfig());
-    });
+    };
+    this.slTBots.addEventListener('input', handleTChange);
+    this.slTBots.addEventListener('change', handleTChange);
 
-    this.slBotAcc.addEventListener('input', () => {
+    const handleAccChange = () => {
       this.botConfig = this.normalizeBotConfig({
         ...this.botConfig,
         accuracyPct: Number(this.slBotAcc!.value),
       });
       this.syncBotConfigUi();
       this.callbacks.onBotConfigChange(this.getBotConfig());
-    });
+    };
+    this.slBotAcc.addEventListener('input', handleAccChange);
+    this.slBotAcc.addEventListener('change', handleAccChange);
 
     this.syncBotConfigUi();
   }

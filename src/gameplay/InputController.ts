@@ -24,7 +24,11 @@ export interface InputCallbacks {
   onReloadOrReset?: () => void;
   onResetRun?: () => void;
   onToggleDebug?: () => void;
+  onToggleBuyMenu?: () => void;
+  onBuyMenuDigit?: (digit: number) => boolean;
+  onToggleMedievalMode?: () => void;
   onAttack1Press?: () => void;
+  onAttack1Release?: () => void;
   onAttack2Press?: () => void;
 }
 
@@ -191,7 +195,10 @@ export class InputController {
 
   private handleMouseUp = (e: MouseEvent): void => {
     if (e.button === 0) {
-      this.keys.attack1 = false;
+      if (this.keys.attack1) {
+        this.keys.attack1 = false;
+        this.callbacks.onAttack1Release?.();
+      }
     } else if (e.button === 2) {
       this.keys.attack2 = false;
     }
@@ -200,7 +207,6 @@ export class InputController {
   private handleMouseMove = (e: MouseEvent): void => {
     if (!this.isPointerLocked) return;
 
-    // CS 1.6 m_yaw = 0.022 deg per count (scaled when scoped)
     const radPerCount = (0.022 * Math.PI) / 180;
     const effSens = this.sensitivity * this.sensitivityScale;
     const dYaw = -e.movementX * effSens * radPerCount;
@@ -238,8 +244,30 @@ export class InputController {
       return;
     }
 
+    if (e.code === 'F4' && !e.repeat) {
+      e.preventDefault();
+      this.callbacks.onToggleMedievalMode?.();
+      return;
+    }
+
     if (!this.isPointerLocked) return;
-      //console.log('[input]', e.code, e.key, 'hasCb:', Boolean(this.callbacks.onSelectWeapon));
+
+    // Intercept numeric keys 0..9 when CS 1.6 VGUI Buy Menu is open
+    if (!e.repeat && e.code.startsWith('Digit')) {
+      const digit = Number(e.code.slice(5));
+      if (!Number.isNaN(digit) && this.callbacks.onBuyMenuDigit?.(digit)) {
+        e.preventDefault();
+        return;
+      }
+    }
+
+    // Plain [B] toggles CS 1.6 Buy Menu (Shift+B remains stage checkpoint respawn in SurfApp)
+    if (e.code === 'KeyB' && !e.shiftKey && !e.repeat) {
+      e.preventDefault();
+      this.callbacks.onToggleBuyMenu?.();
+      return;
+    }
+
     switch (e.code) {
       case 'KeyW':
         this.keys.w = true;
@@ -272,6 +300,9 @@ export class InputController {
         break;
       case 'Digit5':
         if (!e.repeat) this.callbacks.onSelectWeapon?.(5);
+        break;
+      case 'Digit6':
+        if (!e.repeat) this.callbacks.onSelectWeapon?.(6);
         break;
       case 'KeyQ':
         if (!e.repeat) this.callbacks.onQuickSwitch?.();

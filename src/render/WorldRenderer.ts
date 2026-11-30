@@ -19,6 +19,7 @@ import {
   PhysicsMemoryAbi,
   TeamId,
 } from '../core/memoryAbi';
+import { WeaponId } from '../gameplay/WeaponCatalog';
 import { ConvexBrush, TriggerVolume } from '../physics/BrushBuilder';
 import {
   LadderVolume,
@@ -41,9 +42,9 @@ interface ActorRigVisual {
   rightArm: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
-  weaponScout: THREE.Group;
-  weaponUsp: THREE.Group;
-  weaponKnife: THREE.Group;
+  rightHandWeapons: Map<string, THREE.Group>;
+  leftShield: THREE.Group;
+  c4LedMat: THREE.MeshStandardMaterial;
   team: TeamId;
   variant: number;
   walkPhase: number;
@@ -149,6 +150,7 @@ export class WorldRenderer {
   private disposed = false;
   private scopeZoomLevel: 0 | 1 | 2 = 0;
   private currentFov = 90;
+  private animClock = 0;
   private readonly camPos = new THREE.Vector3();
   private readonly camLook = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
@@ -167,10 +169,6 @@ export class WorldRenderer {
     this.chaseFovOffset = 0;
   }
 
-  /**
-   * Computes smoothed third-person chase camera coordinates in Hammer Z-up space.
-   * Retracts fast when wall-clamped and extends smoothly when clear.
-   */
   public resolveVehicleChaseCamera(
     dt: number,
     input: VehicleChaseCamInput,
@@ -214,10 +212,13 @@ export class WorldRenderer {
   private createActorVisual(team: TeamId, variant: number): ActorRigVisual {
     const isT = team === TeamId.T;
 
-    // Distinct CS 1.6 faction palettes: T (Phoenix / Leet) vs CT (SAS / GIGN)
     const uniformHex = isT
-      ? variant === 0 ? 0x3b3a36 : 0x5c533e  // Phoenix charcoal vs Leet olive/tan
-      : variant === 0 ? 0x1e293b : 0x1d3557; // SAS dark navy vs GIGN slate blue
+      ? variant === 0
+        ? 0x3b3a36
+        : 0x5c533e
+      : variant === 0
+        ? 0x1e293b
+        : 0x1d3557;
     const vestHex = isT ? 0x8a6d4b : 0x334155;
     const trimHex = isT ? 0xdc2626 : 0x38bdf8;
     const headHex = isT ? (variant === 0 ? 0x1f2937 : 0xd6a57c) : 0x111827;
@@ -226,9 +227,40 @@ export class WorldRenderer {
     const vestMat = new THREE.MeshStandardMaterial({ color: vestHex, roughness: 0.65, transparent: true });
     const headMat = new THREE.MeshStandardMaterial({ color: headHex, roughness: 0.7, transparent: true });
     const trimMat = new THREE.MeshStandardMaterial({ color: trimHex, roughness: 0.4, transparent: true });
-    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, metalness: 0.55, roughness: 0.4 });
+    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, metalness: 0.65, roughness: 0.35 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b3e21, roughness: 0.65, metalness: 0.08 });
+    const oliveMat = new THREE.MeshStandardMaterial({ color: 0x3b4a36, roughness: 0.65, metalness: 0.14 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbe3ec, metalness: 0.9, roughness: 0.22 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a13c, metalness: 0.85, roughness: 0.3 });
+    const c4TanMat = new THREE.MeshStandardMaterial({ color: 0xb7a98c, roughness: 0.78 });
+    const c4LedMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+    });
+    const shieldBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.5, metalness: 0.35 });
+    const bannerClothMat = new THREE.MeshStandardMaterial({
+      color: isT ? 0xb91c1c : 0x1d4ed8,
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
 
-    this.sharedMaterials.push(uniformMat, vestMat, headMat, trimMat, gunMat);
+    this.sharedMaterials.push(
+      uniformMat,
+      vestMat,
+      headMat,
+      trimMat,
+      gunMat,
+      woodMat,
+      oliveMat,
+      chromeMat,
+      brassMat,
+      c4TanMat,
+      c4LedMat,
+      shieldBlueMat,
+      bannerClothMat,
+    );
 
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
@@ -260,6 +292,17 @@ export class WorldRenderer {
     leftArm.add(leftArmMesh);
     bodyPivot.add(leftArm);
 
+    // Forearm-mounted Chargin' Heater Shield on Left Arm (Medieval Mode)
+    const leftShield = new THREE.Group();
+    const shPlate = new THREE.Mesh(new THREE.BoxGeometry(3.2, 22, 18), shieldBlueMat);
+    const shRim = new THREE.Mesh(new THREE.BoxGeometry(2.6, 23.6, 19.6), chromeMat);
+    const shCrossH = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.2, 16), brassMat);
+    const shCrossV = new THREE.Mesh(new THREE.BoxGeometry(3.8, 19, 2.2), brassMat);
+    leftShield.add(shPlate, shRim, shCrossH, shCrossV);
+    leftShield.position.set(4, -10, -3.5);
+    leftShield.visible = false;
+    leftArm.add(leftShield);
+
     const rightArm = new THREE.Group();
     rightArm.position.set(0, 53, 12);
     const rightArmMesh = new THREE.Mesh(new THREE.BoxGeometry(6, 20, 6), uniformMat);
@@ -267,23 +310,186 @@ export class WorldRenderer {
     rightArm.add(rightArmMesh);
     bodyPivot.add(rightArm);
 
-    const weaponScout = new THREE.Group();
-    const scoutBarrel = new THREE.Mesh(new THREE.BoxGeometry(34, 3.2, 2.8), gunMat);
-    scoutBarrel.position.set(14, -14, -3);
-    weaponScout.add(scoutBarrel);
-    rightArm.add(weaponScout);
+    // Build all third-person right-hand weapons & gear (local +X = barrel/blade forward)
+    const rightHandWeapons = new Map<string, THREE.Group>();
+    const addWeaponModel = (key: string, grp: THREE.Group) => {
+      grp.visible = false;
+      rightHandWeapons.set(key, grp);
+      rightArm.add(grp);
+    };
 
-    const weaponUsp = new THREE.Group();
-    const uspSlide = new THREE.Mesh(new THREE.BoxGeometry(12, 3.2, 2.2), gunMat);
-    uspSlide.position.set(6, -14, -2);
-    weaponUsp.add(uspSlide);
-    rightArm.add(weaponUsp);
+    // 1. AK-47 (wood stock/handguard + curved banana magazine)
+    const ak = new THREE.Group();
+    const akRecv = new THREE.Mesh(new THREE.BoxGeometry(18, 3.6, 2.6), gunMat);
+    akRecv.position.set(6, -14, -3);
+    const akStock = new THREE.Mesh(new THREE.BoxGeometry(11, 4.2, 2.2), woodMat);
+    akStock.position.set(-7, -13.2, -3);
+    const akHand = new THREE.Mesh(new THREE.BoxGeometry(10, 3.2, 2.4), woodMat);
+    akHand.position.set(18, -14, -3);
+    const akBarrel = new THREE.Mesh(new THREE.BoxGeometry(12, 1.4, 1.4), gunMat);
+    akBarrel.position.set(28, -14.4, -3);
+    const akMag = new THREE.Mesh(new THREE.BoxGeometry(3.4, 9.5, 2.0), gunMat);
+    akMag.position.set(11, -19.5, -3);
+    akMag.rotation.z = 0.28;
+    ak.add(akRecv, akStock, akHand, akBarrel, akMag);
+    addWeaponModel('ak47', ak);
 
-    const weaponKnife = new THREE.Group();
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(9, 1.4, 1.2), trimMat);
-    blade.position.set(5, -14, -1);
-    weaponKnife.add(blade);
-    rightArm.add(weaponKnife);
+    // 2. M4A1 Carbine (carry handle, STANAG mag, suppressor)
+    const m4 = new THREE.Group();
+    const m4Recv = new THREE.Mesh(new THREE.BoxGeometry(18, 3.6, 2.6), gunMat);
+    m4Recv.position.set(6, -14, -3);
+    const m4Handle = new THREE.Mesh(new THREE.BoxGeometry(9, 1.6, 1.8), gunMat);
+    m4Handle.position.set(6, -16.8, -3);
+    const m4Stock = new THREE.Mesh(new THREE.BoxGeometry(10, 4.4, 2.2), gunMat);
+    m4Stock.position.set(-7, -13.5, -3);
+    const m4Mag = new THREE.Mesh(new THREE.BoxGeometry(3.2, 8.5, 2.0), gunMat);
+    m4Mag.position.set(10, -19, -3);
+    m4Mag.rotation.z = 0.14;
+    const m4Sup = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 12, 8), gunMat);
+    m4Sup.rotation.z = Math.PI * 0.5;
+    m4Sup.position.set(24, -14.2, -3);
+    m4.add(m4Recv, m4Handle, m4Stock, m4Mag, m4Sup);
+    addWeaponModel('m4a1', m4);
+
+    // 3. FAMAS (bullpup profile)
+    const famas = new THREE.Group();
+    const fBody = new THREE.Mesh(new THREE.BoxGeometry(24, 4.4, 2.8), gunMat);
+    fBody.position.set(6, -14, -3);
+    const fHandle = new THREE.Mesh(new THREE.BoxGeometry(18, 1.8, 1.8), gunMat);
+    fHandle.position.set(6, -17.2, -3);
+    const fMag = new THREE.Mesh(new THREE.BoxGeometry(3.0, 8.0, 2.0), gunMat);
+    fMag.position.set(-1, -18.5, -3);
+    famas.add(fBody, fHandle, fMag);
+    addWeaponModel('famas', famas);
+
+    // 4. Steyr Scout (.308 sniper)
+    const scout = new THREE.Group();
+    const scStock = new THREE.Mesh(new THREE.BoxGeometry(26, 3.6, 2.8), oliveMat);
+    scStock.position.set(6, -14, -3);
+    const scBarrel = new THREE.Mesh(new THREE.BoxGeometry(18, 1.4, 1.4), gunMat);
+    scBarrel.position.set(26, -14.4, -3);
+    const scScope = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 13, 8), gunMat);
+    scScope.rotation.z = Math.PI * 0.5;
+    scScope.position.set(8, -17.2, -3);
+    scout.add(scStock, scBarrel, scScope);
+    addWeaponModel('scout', scout);
+
+    // 5. AWP Magnum Sniper (long olive chassis, heavy barrel, brake, large scope)
+    const awp = new THREE.Group();
+    const awpBody = new THREE.Mesh(new THREE.BoxGeometry(30, 4.4, 3.2), oliveMat);
+    awpBody.position.set(7, -14, -3);
+    const awpBarrel = new THREE.Mesh(new THREE.BoxGeometry(24, 1.8, 1.8), gunMat);
+    awpBarrel.position.set(32, -14.5, -3);
+    const awpBrake = new THREE.Mesh(new THREE.BoxGeometry(4, 2.4, 2.4), chromeMat);
+    awpBrake.position.set(44, -14.5, -3);
+    const awpScope = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 16, 10), gunMat);
+    awpScope.rotation.z = Math.PI * 0.5;
+    awpScope.position.set(9, -17.8, -3);
+    awp.add(awpBody, awpBarrel, awpBrake, awpScope);
+    addWeaponModel('awp', awp);
+
+    // 6. MP5 Navy SMG
+    const mp5 = new THREE.Group();
+    const mpBody = new THREE.Mesh(new THREE.BoxGeometry(20, 3.6, 2.4), gunMat);
+    mpBody.position.set(7, -14, -3);
+    const mpMag = new THREE.Mesh(new THREE.BoxGeometry(2.2, 8.5, 1.8), gunMat);
+    mpMag.position.set(11, -18.8, -3);
+    mpMag.rotation.z = 0.25;
+    mp5.add(mpBody, mpMag);
+    addWeaponModel('mp5', mp5);
+
+    // 7. M3 Shotgun
+    const m3 = new THREE.Group();
+    const m3Stock = new THREE.Mesh(new THREE.BoxGeometry(28, 3.8, 2.8), gunMat);
+    m3Stock.position.set(8, -14, -3);
+    const m3Barrel = new THREE.Mesh(new THREE.BoxGeometry(16, 1.8, 1.8), gunMat);
+    m3Barrel.position.set(28, -14.4, -3);
+    m3.add(m3Stock, m3Barrel);
+    addWeaponModel('m3', m3);
+
+    // 8. M249 SAW LMG
+    const m249 = new THREE.Group();
+    const lmgBody = new THREE.Mesh(new THREE.BoxGeometry(32, 5.2, 4.2), gunMat);
+    lmgBody.position.set(10, -14, -3);
+    const lmgBox = new THREE.Mesh(new THREE.BoxGeometry(7, 7, 5), oliveMat);
+    lmgBox.position.set(9, -18.5, -1);
+    m249.add(lmgBody, lmgBox);
+    addWeaponModel('m249', m249);
+
+    // 9. Pistols (USP .45, Glock-18, Deagle)
+    const usp = new THREE.Group();
+    const uspSlide = new THREE.Mesh(new THREE.BoxGeometry(11, 2.8, 2.0), gunMat);
+    uspSlide.position.set(5, -14.5, -2);
+    const uspSup = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 8, 8), gunMat);
+    uspSup.rotation.z = Math.PI * 0.5;
+    uspSup.position.set(14, -14.5, -2);
+    usp.add(uspSlide, uspSup);
+    addWeaponModel('usp', usp);
+
+    const glock = new THREE.Group();
+    const glSlide = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.8, 2.0), gunMat);
+    glSlide.position.set(5, -14.5, -2);
+    glock.add(glSlide);
+    addWeaponModel('glock18', glock);
+
+    const deagle = new THREE.Group();
+    const dSlide = new THREE.Mesh(new THREE.BoxGeometry(14, 3.4, 2.4), chromeMat);
+    dSlide.position.set(6.5, -14.5, -2);
+    deagle.add(dSlide);
+    addWeaponModel('deagle', deagle);
+
+    // 10. Knife & HE Grenade & C4 Explosive
+    const knife = new THREE.Group();
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(9.5, 1.4, 1.2), chromeMat);
+    blade.position.set(5, -14.5, -1.5);
+    knife.add(blade);
+    addWeaponModel('knife', knife);
+
+    const he = new THREE.Group();
+    const heBall = new THREE.Mesh(new THREE.SphereGeometry(3.4, 10, 8), oliveMat);
+    heBall.position.set(3, -15, -1);
+    he.add(heBall);
+    addWeaponModel('hegrenade', he);
+
+    const c4 = new THREE.Group();
+    const c4Brick = new THREE.Mesh(new THREE.BoxGeometry(8, 3.6, 10), c4TanMat);
+    c4Brick.position.set(4, -15, -3);
+    const c4Led = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 8), c4LedMat);
+    c4Led.position.set(4, -17.2, -3);
+    c4.add(c4Brick, c4Led);
+    addWeaponModel('c4', c4);
+
+    // 11. Medieval Mode Gear (Huntsman Longbow, Highland Claymore, Warlord Rally Banner)
+    const longbow = new THREE.Group();
+    const bowArc = new THREE.Mesh(
+      new THREE.TorusGeometry(19, 1.1, 8, 18, Math.PI * 0.85),
+      woodMat,
+    );
+    bowArc.rotation.z = -Math.PI * 0.425;
+    bowArc.position.set(6, -14, -3);
+    const arrow = new THREE.Mesh(new THREE.BoxGeometry(26, 0.7, 0.7), chromeMat);
+    arrow.position.set(15, -14, -3);
+    longbow.add(bowArc, arrow);
+    addWeaponModel('longbow', longbow);
+
+    const claymore = new THREE.Group();
+    const swBlade = new THREE.Mesh(new THREE.BoxGeometry(36, 2.4, 0.9), chromeMat);
+    swBlade.position.set(20, -14, -2);
+    const swGuard = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.8, 11), brassMat);
+    swGuard.position.set(3, -14, -2);
+    const swHilt = new THREE.Mesh(new THREE.BoxGeometry(8, 1.5, 1.5), woodMat);
+    swHilt.position.set(-2, -14, -2);
+    claymore.add(swBlade, swGuard, swHilt);
+    addWeaponModel('broadsword', claymore);
+
+    const banner = new THREE.Group();
+    const bPole = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.9, 46, 8), woodMat);
+    bPole.rotation.z = Math.PI * 0.5;
+    bPole.position.set(16, -14, -2);
+    const bCloth = new THREE.Mesh(new THREE.BoxGeometry(14, 18, 0.6), bannerClothMat);
+    bCloth.position.set(30, -6, -2);
+    banner.add(bPole, bCloth);
+    addWeaponModel('banner', banner);
 
     const leftLeg = new THREE.Group();
     leftLeg.position.set(0, 32, -5.5);
@@ -309,9 +515,9 @@ export class WorldRenderer {
       rightArm,
       leftLeg,
       rightLeg,
-      weaponScout,
-      weaponUsp,
-      weaponKnife,
+      rightHandWeapons,
+      leftShield,
+      c4LedMat,
       team,
       variant,
       walkPhase: 0,
@@ -319,7 +525,13 @@ export class WorldRenderer {
   }
 
   /** Per-frame sync for remote/bot T & CT actors (skips local player slot 0 in first-person) */
-  public syncActors(abi: PhysicsMemoryAbi, dt: number, solidTeammates: boolean): void {
+  public syncActors(
+    abi: PhysicsMemoryAbi,
+    dt: number,
+    solidTeammates: boolean,
+    actorWeapons?: ReadonlyMap<number, WeaponId>,
+    medievalMode = false,
+  ): void {
     const f32Arr = abi.f32;
     const i32Arr = abi.i32;
 
@@ -337,7 +549,6 @@ export class WorldRenderer {
 
       let vis = this.actorVisuals.get(id);
 
-      // Hide on death so VPhysics articulated ragdoll takes over seamlessly
       if (!active || !alive || team === TeamId.SPEC) {
         if (vis) vis.root.visible = false;
         continue;
@@ -356,14 +567,12 @@ export class WorldRenderer {
       const grounded = (flags & FL_ONGROUND) !== 0;
       const halfZ = ducking ? HULL_DUCK.hz : HULL_STAND.hz;
 
-      // Position root at actor feet (Hammer Z-up -> Three.js Y-up)
       const gx = f32Arr[idxF + ActorF32.POS_X];
       const gy = f32Arr[idxF + ActorF32.POS_Y];
       const gz = f32Arr[idxF + ActorF32.POS_Z] - halfZ;
       gsToThree(gx, gy, gz, vis.root.position);
       vis.root.rotation.y = f32Arr[idxF + ActorF32.YAW];
 
-      // Crouch compression + walk/jump limb animations
       const spdXY = Math.hypot(f32Arr[idxF + ActorF32.VEL_X], f32Arr[idxF + ActorF32.VEL_Y]);
       vis.bodyPivot.scale.y = ducking ? 0.56 : 1.0;
 
@@ -380,18 +589,39 @@ export class WorldRenderer {
         vis.rightLeg.rotation.z *= 0.85;
       }
 
-      // Weapon aim pitch (+down Source pitch -> Z rotation in local +X forward rig)
       const pitch = f32Arr[idxF + ActorF32.PITCH];
       vis.head.rotation.z = -pitch * 0.85;
       vis.rightArm.rotation.z = Math.PI * 0.45 - pitch;
-      vis.leftArm.rotation.z = Math.PI * 0.35 - pitch * 0.6;
+      vis.leftArm.rotation.z = medievalMode ? Math.PI * 0.42 : Math.PI * 0.35 - pitch * 0.6;
 
+      // Resolve equipped weapon model key
       const slot = i32Arr[idxI + ActorI32.ACTIVE_SLOT];
-      vis.weaponScout.visible = slot === 1;
-      vis.weaponUsp.visible = slot === 2;
-      vis.weaponKnife.visible = slot === 3 || slot === 5;
+      let weaponKey: string = actorWeapons?.get(id) ?? '';
+      if (!weaponKey) {
+        if (medievalMode) {
+          weaponKey = slot === 1 ? 'longbow' : slot === 5 ? 'banner' : 'broadsword';
+        } else if (slot === 1) {
+          weaponKey = team === TeamId.T ? 'ak47' : 'm4a1';
+        } else if (slot === 2) {
+          weaponKey = team === TeamId.T ? 'glock18' : 'usp';
+        } else if (slot === 5) {
+          weaponKey = 'hegrenade';
+        } else if (slot === 6) {
+          weaponKey = 'c4';
+        } else {
+          weaponKey = 'knife';
+        }
+      }
 
-      // Semiclip opacity fade for nearby teammates when mp_solid_teammates is disabled
+      for (const [key, grp] of vis.rightHandWeapons.entries()) {
+        grp.visible = key === weaponKey;
+      }
+      vis.leftShield.visible = medievalMode || weaponKey === 'shield';
+
+      if (weaponKey === 'c4') {
+        vis.c4LedMat.emissiveIntensity = Math.sin(this.animClock * 10) > 0 ? 2.4 : 0.2;
+      }
+
       const isTeammate = team === p0Team;
       let alpha = 1.0;
       if (isTeammate && !solidTeammates) {
@@ -644,7 +874,6 @@ export class WorldRenderer {
 
     window.removeEventListener('resize', this.handleResize);
 
-    // Detach vmRoot without disposing it so SurfApp can reuse the viewmodel across maps
     this.vmScene.remove(this.vmRoot);
     this.vmScene.clear();
 
@@ -719,7 +948,6 @@ export class WorldRenderer {
     this.scopeZoomLevel = level;
   }
 
-  /** Render translucent fluid surfaces & submerged volume tint for buoyancy tanks */
   public setWaterVolumes(volumes: readonly WaterVolume[]): void {
     while (this.waterGroup.children.length > 0) {
       const child = this.waterGroup.children.pop()!;
@@ -772,7 +1000,6 @@ export class WorldRenderer {
     }
   }
 
-  /** Render emerald debug wireframes & outward normal arrows for ladders (visible under F2) */
   public setLadders(ladders: readonly LadderVolume[]): void {
     while (this.ladderDebugGroup.children.length > 0) {
       const child = this.ladderDebugGroup.children.pop()!;
@@ -916,31 +1143,78 @@ export class WorldRenderer {
   }
 
   private createRigidBodyVisual(b: SourceRigidBody): THREE.Object3D {
-    // 1. Dropped weapons (Scout / USP .45)
+    // 0. Planted C4 Explosive package with pulsing red beacon
+    if (b.id === 'planted_c4') {
+      const group = new THREE.Group();
+      const brick = new THREE.Mesh(
+        new THREE.BoxGeometry(16, 6, 12),
+        new THREE.MeshStandardMaterial({ color: 0xb7a98c, roughness: 0.75 }),
+      );
+      const module = new THREE.Mesh(
+        new THREE.BoxGeometry(9, 2.2, 7),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 }),
+      );
+      module.position.y = 4;
+      const led = new THREE.Mesh(
+        new THREE.SphereGeometry(1.4, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+      );
+      led.position.set(2.5, 5.4, 0);
+      const beacon = new THREE.Mesh(
+        new THREE.RingGeometry(10, 13, 24),
+        new THREE.MeshBasicMaterial({
+          color: 0xef4444,
+          transparent: true,
+          opacity: 0.75,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      beacon.rotation.x = -Math.PI * 0.5;
+      beacon.position.y = -2.2;
+      group.add(brick, module, led, beacon);
+      return group;
+    }
+
+    // 1. Dropped weapons (AK-47, M4A1, AWP, FAMAS, Scout, MP5, M3, M249, USP, Glock, Deagle)
     if (b.kind === 'weapon' && b.weaponData) {
       const group = new THREE.Group();
-      const isScout = b.weaponData.slot === 1;
+      const wId = (b.weaponData as { weaponId?: WeaponId }).weaponId;
+      const isPrimary = b.weaponData.slot === 1;
       const metal = new THREE.MeshStandardMaterial({
-        color: 0x334155,
+        color: wId === 'deagle' ? 0xdbe3ec : 0x334155,
         roughness: 0.35,
-        metalness: 0.75,
+        metalness: 0.78,
         emissive: 0x0f172a,
       });
       const accent = new THREE.MeshStandardMaterial({
-        color: isScout ? 0x4d5f47 : 0x1e293b,
+        color:
+          wId === 'ak47'
+            ? 0x6b3e21
+            : wId === 'scout' || wId === 'awp'
+              ? 0x4d5f47
+              : 0x1e293b,
         roughness: 0.6,
         metalness: 0.2,
       });
 
-      if (isScout) {
+      if (isPrimary) {
         const stock = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 6), accent);
         const barrel = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 36, 10), metal);
         barrel.rotation.z = Math.PI * 0.5;
         barrel.position.set(16, 2.5, 0);
-        const scope = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 16, 10), metal);
-        scope.rotation.z = Math.PI * 0.5;
-        scope.position.set(2, 6.2, 0);
-        group.add(stock, barrel, scope);
+        group.add(stock, barrel);
+
+        if (wId === 'scout' || wId === 'awp' || !wId) {
+          const scope = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 16, 10), metal);
+          scope.rotation.z = Math.PI * 0.5;
+          scope.position.set(2, 6.2, 0);
+          group.add(scope);
+        } else if (wId === 'ak47' || wId === 'm4a1' || wId === 'famas' || wId === 'mp5') {
+          const mag = new THREE.Mesh(new THREE.BoxGeometry(5, 11, 3.5), metal);
+          mag.position.set(4, -5.5, 0);
+          group.add(mag);
+        }
       } else {
         const slide = new THREE.Mesh(new THREE.BoxGeometry(16, 4.5, 3.6), metal);
         slide.position.set(0, 2, 0);
@@ -956,7 +1230,7 @@ export class WorldRenderer {
       }
 
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(isScout ? 16 : 11, isScout ? 18 : 13, 20),
+        new THREE.RingGeometry(isPrimary ? 16 : 11, isPrimary ? 18 : 13, 20),
         new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
           transparent: true,
@@ -1172,7 +1446,6 @@ export class WorldRenderer {
     }
   }
 
-  /** Sync Verlet rope/cable polylines */
   public syncRopes(ropes: readonly SourceRope[]): void {
     this.seenRopeIds.clear();
 
@@ -1213,7 +1486,6 @@ export class WorldRenderer {
     }
   }
 
-  /** Sync 4-wheel raycast vehicle tires (suspension travel, steering yaw, rolling spin) & struts */
   public syncVehicles(
     vehicles: readonly SourceVehicle[],
     bodies: readonly SourceRigidBody[],
@@ -1336,7 +1608,6 @@ export class WorldRenderer {
     return { wheelMeshes, strutLines };
   }
 
-  /** Sync debug constraint links inside debugGroup (visible when F2 debug is enabled) */
   public syncJoints(joints: readonly SourceJoint[], bodies: readonly SourceRigidBody[]): void {
     if (!this.debugGroup.visible || joints.length === 0) {
       this.jointDebugLines.geometry.setDrawRange(0, 0);
@@ -1385,7 +1656,6 @@ export class WorldRenderer {
     this.jointDebugLines.geometry.setDrawRange(0, segCount * 2);
   }
 
-  /** Sync Gravity Gun cyan PID tether beam & lock wireframe halo */
   public syncGravityGunBeam(eyePos: Vec3 | null, heldBody: SourceRigidBody | null): void {
     if (!eyePos || !heldBody) {
       this.gravBeamLine.visible = false;
@@ -1417,7 +1687,6 @@ export class WorldRenderer {
     this.gravHaloMesh.scale.set(heldBody.hx * 2.08, heldBody.hz * 2.08, heldBody.hy * 2.08);
   }
 
-  /** Unified per-frame sync for all dynamic physics subsystems */
   public syncSubsystems(
     bodies: readonly SourceRigidBody[],
     ropes: readonly SourceRope[],
@@ -1442,6 +1711,7 @@ export class WorldRenderer {
     renderPitch: number,
     spdXY: number,
   ): void {
+    this.animClock += frameDt;
     this.boosterTex.offset.y -= frameDt * 1.45;
     this.waterTex.offset.y -= frameDt * 0.22;
     this.waterTex.offset.x += frameDt * 0.08;

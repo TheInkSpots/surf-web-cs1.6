@@ -29,6 +29,7 @@ export class SurfAudioEngine {
   private windFilter: BiquadFilterNode | null = null;
   private slideGain: GainNode | null = null;
   private slideFilter: BiquadFilterNode | null = null;
+  private loggedNanWarning = false;
 
   private listener: ListenerKinematics = {
     pos: { x: 0, y: 0, z: 0 },
@@ -61,7 +62,6 @@ export class SurfAudioEngine {
       }
       this.noiseBuf = noiseBuf;
 
-      // Velocity-reactive aerodynamic wind rush
       const windSrc = this.ctx.createBufferSource();
       windSrc.buffer = noiseBuf;
       windSrc.loop = true;
@@ -74,7 +74,6 @@ export class SurfAudioEngine {
       windSrc.connect(this.windFilter).connect(this.windGain).connect(this.ctx.destination);
       windSrc.start();
 
-      // Continuous surf-ramp slide hum (active during MoveState.SURF, n_z < 0.7)
       const slideSrc = this.ctx.createBufferSource();
       slideSrc.buffer = noiseBuf;
       slideSrc.loop = true;
@@ -103,98 +102,88 @@ export class SurfAudioEngine {
   }
 
   public updateListener(kinematics: ListenerKinematics): void {
-      const { pos, vel, yaw, pitch } = kinematics;
-      if (
-        !Number.isFinite(pos.x) ||
-        !Number.isFinite(pos.y) ||
-        !Number.isFinite(pos.z) ||
-        !Number.isFinite(vel.x) ||
-        !Number.isFinite(vel.y) ||
-        !Number.isFinite(vel.z) ||
-        !Number.isFinite(yaw) ||
-        !Number.isFinite(pitch)
-      ) {
-        if (!this.loggedNanWarning) {
-          this.loggedNanWarning = true;
-          console.error('[SurfAudioEngine] Non-finite listener kinematics:', kinematics);
-        }
-        return;
+    const { pos, vel, yaw, pitch } = kinematics;
+    if (
+      !Number.isFinite(pos.x) ||
+      !Number.isFinite(pos.y) ||
+      !Number.isFinite(pos.z) ||
+      !Number.isFinite(vel.x) ||
+      !Number.isFinite(vel.y) ||
+      !Number.isFinite(vel.z) ||
+      !Number.isFinite(yaw) ||
+      !Number.isFinite(pitch)
+    ) {
+      if (!this.loggedNanWarning) {
+        this.loggedNanWarning = true;
+        console.error('[SurfAudioEngine] Non-finite listener kinematics:', kinematics);
       }
-      this.listener = kinematics;
+      return;
+    }
+    this.listener = kinematics;
   }
-  private loggedNanWarning = false;
 
-    private computeSpatialCue(
-        sourcePos?: Vec3,
-        sourceVel: Vec3 = { x: 0, y: 0, z: 0 },
-        refDistHu = 240,
-      ): SpatialCue {
-        const fallback: SpatialCue = { gain: 1, pan: 0, dopplerRatio: 1, lowpassHz: 18000 };
-        if (!sourcePos) return fallback;
+  private computeSpatialCue(
+    sourcePos?: Vec3,
+    sourceVel: Vec3 = { x: 0, y: 0, z: 0 },
+    refDistHu = 240,
+  ): SpatialCue {
+    const fallback: SpatialCue = { gain: 1, pan: 0, dopplerRatio: 1, lowpassHz: 18000 };
+    if (!sourcePos) return fallback;
 
-        const dx = sourcePos.x - this.listener.pos.x;
-        const dy = sourcePos.y - this.listener.pos.y;
-        const dz = sourcePos.z - this.listener.pos.z;
-        const distHu = Math.hypot(dx, dy, dz);
+    const dx = sourcePos.x - this.listener.pos.x;
+    const dy = sourcePos.y - this.listener.pos.y;
+    const dz = sourcePos.z - this.listener.pos.z;
+    const distHu = Math.hypot(dx, dy, dz);
 
-        if (!Number.isFinite(distHu)) {
-          if (!this.loggedNanWarning) {
-            this.loggedNanWarning = true;
-            console.error('[SurfAudioEngine] Non-finite spatial distance:', {
-              sourcePos,
-              listener: this.listener,
-            });
-          }
-          return fallback;
-        }
-        if (distHu < 8) return fallback;
+    if (!Number.isFinite(distHu)) return fallback;
+    if (distHu < 8) return fallback;
 
-        const dirX = dx / distHu;
-        const dirY = dy / distHu;
-        const dirZ = dz / distHu;
+    const dirX = dx / distHu;
+    const dirY = dy / distHu;
+    const dirZ = dz / distHu;
 
-        const { right } = computeAngleVectors(-this.listener.pitch, this.listener.yaw, 0);
-        const rawPan = dirX * right.x + dirY * right.y + dirZ * right.z;
-        const pan = Number.isFinite(rawPan) ? Math.max(-1, Math.min(1, rawPan)) : 0;
+    const { right } = computeAngleVectors(-this.listener.pitch, this.listener.yaw, 0);
+    const rawPan = dirX * right.x + dirY * right.y + dirZ * right.z;
+    const pan = Number.isFinite(rawPan) ? Math.max(-1, Math.min(1, rawPan)) : 0;
 
-        const distM = distHu * HAMMER_TO_METERS;
-        const refM = Math.max(1.5, refDistHu * HAMMER_TO_METERS);
-        const rawGain = 1 / (1 + Math.pow(distM / refM, 1.35));
-        const gain = Number.isFinite(rawGain) ? Math.max(0.03, Math.min(1, rawGain)) : 1;
+    const distM = distHu * HAMMER_TO_METERS;
+    const refM = Math.max(1.5, refDistHu * HAMMER_TO_METERS);
+    const rawGain = 1 / (1 + Math.pow(distM / refM, 1.35));
+    const gain = Number.isFinite(rawGain) ? Math.max(0.03, Math.min(1, rawGain)) : 1;
 
-        const vListenerAlong =
-          this.listener.vel.x * dirX + this.listener.vel.y * dirY + this.listener.vel.z * dirZ;
-        const vSourceAlong = sourceVel.x * dirX + sourceVel.y * dirY + sourceVel.z * dirZ;
-        const rawDoppler =
-          (SPEED_OF_SOUND_HU + vListenerAlong) / Math.max(2000, SPEED_OF_SOUND_HU + vSourceAlong);
-        const dopplerRatio = Number.isFinite(rawDoppler)
-          ? Math.max(0.72, Math.min(1.38, rawDoppler))
-          : 1;
+    const vListenerAlong =
+      this.listener.vel.x * dirX + this.listener.vel.y * dirY + this.listener.vel.z * dirZ;
+    const vSourceAlong = sourceVel.x * dirX + sourceVel.y * dirY + sourceVel.z * dirZ;
+    const rawDoppler =
+      (SPEED_OF_SOUND_HU + vListenerAlong) / Math.max(2000, SPEED_OF_SOUND_HU + vSourceAlong);
+    const dopplerRatio = Number.isFinite(rawDoppler)
+      ? Math.max(0.72, Math.min(1.38, rawDoppler))
+      : 1;
 
-        const rawLp = 18000 * Math.exp(-distM * 0.022);
-        const lowpassHz = Number.isFinite(rawLp) ? Math.max(1400, rawLp) : 18000;
+    const rawLp = 18000 * Math.exp(-distM * 0.022);
+    const lowpassHz = Number.isFinite(rawLp) ? Math.max(1400, rawLp) : 18000;
 
-        return { gain, pan, dopplerRatio, lowpassHz };
-      }
+    return { gain, pan, dopplerRatio, lowpassHz };
+  }
 
-      private createSpatialOut(cue: SpatialCue): AudioNode {
-          const ctx = this.ctx!;
-          const lp = ctx.createBiquadFilter();
-          lp.type = 'lowpass';
-          lp.frequency.value = Number.isFinite(cue.lowpassHz) ? cue.lowpassHz : 18000;
+  private createSpatialOut(cue: SpatialCue): AudioNode {
+    const ctx = this.ctx!;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = Number.isFinite(cue.lowpassHz) ? cue.lowpassHz : 18000;
 
-          const gain = ctx.createGain();
-          gain.gain.value = Number.isFinite(cue.gain) ? cue.gain : 1;
+    const gain = ctx.createGain();
+    gain.gain.value = Number.isFinite(cue.gain) ? cue.gain : 1;
 
-          if (typeof ctx.createStereoPanner === 'function') {
-            const panner = ctx.createStereoPanner();
-            panner.pan.value = Number.isFinite(cue.pan) ? cue.pan : 0;
-            lp.connect(gain).connect(panner).connect(ctx.destination);
-          } else {
-            lp.connect(gain).connect(ctx.destination);
-          }
-          return lp;
-        }
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Number.isFinite(cue.pan) ? cue.pan : 0;
+      lp.connect(gain).connect(panner).connect(ctx.destination);
+    } else {
+      lp.connect(gain).connect(ctx.destination);
+    }
+    return lp;
+  }
 
   public updateContinuous(
     speed3D: number,
@@ -370,6 +359,173 @@ export class SurfAudioEngine {
     });
   }
 
+  public playAwpShot(): void {
+    if (!this.ready || this.muted || !this.ctx || !this.noiseBuf) return;
+    const t = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400, t);
+    lp.frequency.exponentialRampToValueAtTime(150, t + 0.48);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.55, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.52);
+    noise.connect(lp).connect(ng).connect(this.ctx.destination);
+    noise.start(t);
+    noise.stop(t + 0.54);
+
+    const boom = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    boom.type = 'sawtooth';
+    boom.frequency.setValueAtTime(135, t);
+    boom.frequency.exponentialRampToValueAtTime(28, t + 0.28);
+    bg.gain.setValueAtTime(0.42, t);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+    boom.connect(bg).connect(this.ctx.destination);
+    boom.start(t);
+    boom.stop(t + 0.34);
+
+    // Heavy bolt pull
+    [0.44, 0.58, 0.72].forEach((offset, idx) => {
+      if (!this.ctx) return;
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'square';
+      const f = [740, 520, 960][idx];
+      o.frequency.setValueAtTime(f, t + offset);
+      o.frequency.exponentialRampToValueAtTime(f * 0.55, t + offset + 0.045);
+      g.gain.setValueAtTime(0.048, t + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.05);
+      o.connect(g).connect(this.ctx.destination);
+      o.start(t + offset);
+      o.stop(t + offset + 0.055);
+    });
+  }
+
+  public playRifleShot(type: 'ak47' | 'm4a1' | 'famas' | 'm249', silenced = false): void {
+    if (!this.ready || this.muted || !this.ctx || !this.noiseBuf) return;
+    const t = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = silenced ? 'bandpass' : 'lowpass';
+    const startHz = silenced
+      ? 2300
+      : type === 'ak47'
+        ? 1850
+        : type === 'm249'
+          ? 2100
+          : 2600;
+    const dur = silenced ? 0.075 : type === 'ak47' || type === 'm249' ? 0.17 : 0.14;
+    filter.frequency.setValueAtTime(startHz, t);
+    filter.frequency.exponentialRampToValueAtTime(silenced ? 620 : 280, t + dur);
+    filter.Q.value = silenced ? 2.2 : 0.9;
+
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(silenced ? 0.18 : type === 'ak47' ? 0.42 : 0.34, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.02);
+    noise.connect(filter).connect(ng).connect(this.ctx.destination);
+    noise.start(t);
+    noise.stop(t + dur + 0.03);
+
+    const punch = this.ctx.createOscillator();
+    const pg = this.ctx.createGain();
+    punch.type = silenced ? 'sine' : 'sawtooth';
+    const baseFreq = type === 'ak47' ? 165 : type === 'm249' ? 145 : silenced ? 310 : 220;
+    punch.frequency.setValueAtTime(baseFreq, t);
+    punch.frequency.exponentialRampToValueAtTime(44, t + 0.085);
+    pg.gain.setValueAtTime(silenced ? 0.11 : 0.28, t);
+    pg.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+    punch.connect(pg).connect(this.ctx.destination);
+    punch.start(t);
+    punch.stop(t + 0.1);
+  }
+
+  public playShotgunShot(): void {
+    if (!this.ready || this.muted || !this.ctx || !this.noiseBuf) return;
+    const t = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1600, t);
+    lp.frequency.exponentialRampToValueAtTime(160, t + 0.28);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.48, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    noise.connect(lp).connect(ng).connect(this.ctx.destination);
+    noise.start(t);
+    noise.stop(t + 0.32);
+
+    // Pump rack clack
+    [0.32, 0.44].forEach((offset, i) => {
+      if (!this.ctx) return;
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(i === 0 ? 480 : 660, t + offset);
+      o.frequency.exponentialRampToValueAtTime(220, t + offset + 0.05);
+      g.gain.setValueAtTime(0.075, t + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.06);
+      o.connect(g).connect(this.ctx.destination);
+      o.start(t + offset);
+      o.stop(t + offset + 0.065);
+    });
+  }
+
+  public playSmgShot(): void {
+    if (!this.ready || this.muted || !this.ctx || !this.noiseBuf) return;
+    const t = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2200, t);
+    bp.frequency.exponentialRampToValueAtTime(520, t + 0.075);
+    bp.Q.value = 1.2;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.24, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+    noise.connect(bp).connect(ng).connect(this.ctx.destination);
+    noise.start(t);
+    noise.stop(t + 0.09);
+  }
+
+  public playPistolShot(type: 'glock18' | 'deagle'): void {
+    if (!this.ready || this.muted || !this.ctx || !this.noiseBuf) return;
+    const t = this.ctx.currentTime;
+    const isDeagle = type === 'deagle';
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(isDeagle ? 2400 : 3200, t);
+    lp.frequency.exponentialRampToValueAtTime(isDeagle ? 210 : 540, t + (isDeagle ? 0.24 : 0.1));
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(isDeagle ? 0.46 : 0.26, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + (isDeagle ? 0.26 : 0.11));
+    noise.connect(lp).connect(ng).connect(this.ctx.destination);
+    noise.start(t);
+    noise.stop(t + (isDeagle ? 0.28 : 0.12));
+
+    const body = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    body.type = isDeagle ? 'sawtooth' : 'triangle';
+    body.frequency.setValueAtTime(isDeagle ? 170 : 290, t);
+    body.frequency.exponentialRampToValueAtTime(isDeagle ? 38 : 85, t + (isDeagle ? 0.14 : 0.05));
+    bg.gain.setValueAtTime(isDeagle ? 0.34 : 0.15, t);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + (isDeagle ? 0.16 : 0.06));
+    body.connect(bg).connect(this.ctx.destination);
+    body.start(t);
+    body.stop(t + (isDeagle ? 0.17 : 0.065));
+  }
+
   public playUspShot(silenced: boolean): void {
     if (!this.ready || this.muted || !this.ctx || !this.noiseBuf) return;
     const t = this.ctx.currentTime;
@@ -418,6 +574,91 @@ export class SurfAudioEngine {
       o.connect(g).connect(this.ctx.destination);
       o.start(st);
       o.stop(st + 0.07);
+    });
+  }
+
+  public playBowRelease(charge: number): void {
+    if (!this.ready || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    const base = 160 + charge * 130;
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(68, t + 0.16);
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.connect(g).connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.19);
+  }
+
+  public playShieldCharge(): void {
+    if (!this.ready || this.muted || !this.ctx || !this.noiseBuf) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, t);
+    osc.frequency.exponentialRampToValueAtTime(340, t + 0.25);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    osc.connect(g).connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.3);
+  }
+
+  public playWarHorn(): void {
+    if (!this.ready || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const chord = [196, 293.66, 392]; // G3 - D4 - G4 brass war horn
+    for (const freq of chord) {
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq * 0.96, t);
+      osc.frequency.linearRampToValueAtTime(freq, t + 0.12);
+      lp.type = 'lowpass';
+      lp.frequency.value = 900;
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.1, t + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
+      osc.connect(lp).connect(g).connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.0);
+    }
+  }
+
+  public playC4Beep(urgent = false): void {
+    if (!this.ready || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(urgent ? 3100 : 2450, t);
+    g.gain.setValueAtTime(0.12, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+    osc.connect(g).connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.09);
+  }
+
+  public playCashRegister(): void {
+    if (!this.ready || this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    [880, 1318.5].forEach((freq, idx) => {
+      if (!this.ctx) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      const st = t + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, st);
+      g.gain.setValueAtTime(0.09, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.12);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.13);
     });
   }
 
