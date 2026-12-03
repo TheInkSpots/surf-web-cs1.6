@@ -1,5 +1,6 @@
 // src/ui/ArsenalStatusOverlay.ts
 import { EconomySnapshot } from '../gameplay/EconomySystem';
+import { GameRulesSnapshot } from '../gameplay/GameRulesEngine';
 import { WeaponHudSnapshot } from '../gameplay/WeaponSystem';
 
 export class ArsenalStatusOverlay {
@@ -38,6 +39,7 @@ export class ArsenalStatusOverlay {
     wpn: WeaponHudSnapshot,
     gravityGunActive: boolean,
     maxSpeed: number,
+    rules?: GameRulesSnapshot,
   ): void {
     const modeTags: string[] = [];
     if (wpn.medievalMode) modeTags.push('MEDIEVAL [F4]');
@@ -58,8 +60,18 @@ export class ArsenalStatusOverlay {
       ? `<span class="arsenal-buy-ok">[B] BUY (${Math.ceil(econ.buyTimeRemainingSec)}s)</span>`
       : `<span class="arsenal-buy-off">[B] MENU</span>`;
 
+    const protectBadge =
+      rules && rules.phase === 'Invulnerable_TIME' && rules.spawnProtected
+        ? `<span class="arsenal-protect-badge">INVULNERABLE ${rules.phaseTimerSec.toFixed(1)}s</span>`
+        : '';
+
+    const siteBadge =
+      wpn.inBombSite && !wpn.c4Planted
+        ? `<span class="arsenal-site-badge">BOMBSITE ${wpn.inBombSite}</span>`
+        : '';
+
     const c4Alert = wpn.c4Planted
-      ? `<span class="arsenal-c4-alert">C4 LIVE: ${wpn.c4CountdownSec.toFixed(1)}s</span>`
+      ? `<span class="arsenal-c4-alert">C4${wpn.c4PlantedSite ? ` SITE ${wpn.c4PlantedSite}` : ''}: ${wpn.c4CountdownSec.toFixed(1)}s</span>`
       : '';
 
     this.econEl.innerHTML = `
@@ -70,12 +82,15 @@ export class ArsenalStatusOverlay {
       ${buyBadge}
       <span class="arsenal-sep">•</span>
       <span class="arsenal-wpn">${modeTags.join(' • ')}</span>
+      ${protectBadge}
+      ${siteBadge}
       ${c4Alert}
     `;
 
     // Context progress bar (C4 Plant / C4 Defuse / Longbow Draw)
     if (wpn.c4PlantProgress > 0) {
-      this.showBar('PLANTING C4...', wpn.c4PlantProgress, '#ef4444');
+      const siteSuffix = wpn.inBombSite ? ` AT SITE ${wpn.inBombSite}` : '';
+      this.showBar(`PLANTING C4${siteSuffix}...`, wpn.c4PlantProgress, '#ef4444');
     } else if (wpn.c4DefuseProgress > 0) {
       this.showBar('DEFUSING C4...', wpn.c4DefuseProgress, '#38bdf8');
     } else if (wpn.bowCharge > 0.02) {
@@ -125,6 +140,24 @@ export class ArsenalStatusOverlay {
       .arsenal-buy-ok { color: #4ade80; font-weight: 700; }
       .arsenal-buy-off { color: rgba(226, 232, 240, 0.55); }
       .arsenal-wpn { color: #fde68a; font-weight: 700; }
+      .arsenal-protect-badge {
+        margin-left: 4px;
+        padding: 2px 7px;
+        border-radius: 3px;
+        background: rgba(14, 165, 233, 0.22);
+        border: 1px solid rgba(56, 189, 248, 0.65);
+        color: #7dd3fc;
+        font-weight: 800;
+      }
+      .arsenal-site-badge {
+        margin-left: 4px;
+        padding: 2px 7px;
+        border-radius: 3px;
+        background: rgba(245, 158, 11, 0.24);
+        border: 1px solid rgba(251, 191, 36, 0.65);
+        color: #fde68a;
+        font-weight: 800;
+      }
       .arsenal-c4-alert {
         margin-left: 6px;
         padding: 2px 7px;

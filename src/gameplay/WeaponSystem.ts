@@ -1,5 +1,6 @@
 // src/gameplay/WeaponSystem.ts
-import { f32, FL_ONGROUND } from '../core/constants';
+import { f32, FL_ONGROUND, HULL_STAND } from '../core/constants';
+import { BombSiteId, BombTargetTrigger, MapType } from '../physics/BrushBuilder';
 import {
   ACTOR_F32_BASE_INDEX,
   ACTOR_F32_STRIDE,
@@ -29,7 +30,7 @@ import { getWeaponSpec, WeaponId, WeaponSpec } from './WeaponCatalog';
 export type ArsenalSlot = 1 | 2 | 3 | 5 | 6;
 
 const DEG2RAD = Math.PI / 180;
-const C4_PLANT_DURATION_SEC = 3.0;
+const C4_PLANT_DURATION_SEC = 3.2;
 const C4_FUSE_DURATION_SEC = 45.0;
 const C4_DEFUSE_NO_KIT_SEC = 10.0;
 const C4_DEFUSE_WITH_KIT_SEC = 5.0;
@@ -77,6 +78,8 @@ export interface WeaponHudSnapshot {
   c4Planted: boolean;
   c4CountdownSec: number;
   c4DefuseProgress: number;
+  inBombSite: BombSiteId | null;
+  c4PlantedSite: BombSiteId | null;
   medievalMode: boolean;
   bowCharge: number;
   shieldCharging: boolean;
@@ -89,7 +92,7 @@ export interface WeaponSystemCallbacks {
   onActiveSlotChanged?: (slot: ArsenalSlot) => void;
   onPlayerFired?: (origin: Vec3, soundRadiusHu: number) => void;
   onActorKilled?: (victimId: number, hitGroup: HitGroup, weaponId: WeaponId) => void;
-  onC4Planted?: (pos: Vec3) => void;
+  onC4Planted?: (pos: Vec3, site: BombSiteId | null) => void;
   onC4Defused?: () => void;
   onC4Detonated?: (pos: Vec3) => void;
   hasDefuseKit?: () => boolean;
@@ -162,6 +165,10 @@ export class WeaponSystem {
   private c4DefuseProgress = 0;
   private c4DefuseStartSec = 0;
   private c4Defusing = false;
+  private c4PlantedSite: BombSiteId | null = null;
+  private c4ActivePlantSite: BombTargetTrigger | null = null;
+  private bombTargets: BombTargetTrigger[] = [];
+  private mapType: MapType = 'surf';
 
   // Deterministic recoil spray & 3-round burst queues
   private sprayShotIndex = 0;
@@ -231,6 +238,46 @@ export class WeaponSystem {
 
   public isC4Planted(): boolean {
     return this.c4Planted;
+  }
+
+  public getC4PlantedSite(): BombSiteId | null {
+    return this.c4PlantedSite;
+  }
+
+  public getC4CountdownSec(nowSec = this.lastNowSec): number {
+    return this.c4Planted ? Math.max(0, this.c4DetonateAtSec - nowSec) : 0;
+  }
+
+  public configureBombTargets(targets: readonly BombTargetTrigger[], mapType: MapType): void {
+    this.bombTargets = [...targets];
+    this.mapType = mapType;
+  }
+
+  public getPlayerBombSite(): BombTargetTrigger | null {
+    if (this.mapType !== 'bomb' || this.bombTargets.length === 0) return null;
+    const vf = this.abi.f32;
+    const hz = this.physics.getHullHalfZ();
+    const pMinX = vf[F32.POS_X] - HULL_STAND.hx;
+    const pMaxX = vf[F32.POS_X] + HULL_STAND.hx;
+    const pMinY = vf[F32.POS_Y] - HULL_STAND.hy;
+    const pMaxY = vf[F32.POS_Y] + HULL_STAND.hy;
+    const pMinZ = vf[F32.POS_Z] - hz;
+    const pMaxZ = vf[F32.POS_Z] + hz;
+
+    for (let i = 0; i < this.bombTargets.length; i++) {
+      const t = this.bombTargets[i];
+      if (
+        pMaxX >= t.minX &&
+        pMinX <= t.maxX &&
+        pMaxY >= t.minY &&
+        pMinY <= t.maxY &&
+        pMaxZ >= t.minZ &&
+        pMinZ <= t.maxZ
+      ) {
+        return t;
+      }
+    }
+    return null;
   }
 
   public getGrenadeCount(): number {
@@ -384,8 +431,8 @@ export class WeaponSystem {
       }
     }
 
-    // Slot 6 C4 for Terrorists
-    this.c4Owned = this.currentTeam === TeamId.T;
+    // Slot 6 C4 for Terrorists (Bomb Defusal maps only)
+    this.c4Owned = this.currentTeam === TeamId.T && this.mapType === 'bomb';
     this.viewmodel.setC4Owned(this.c4Owned);
     this.viewmodel.setC4PlantProgress(0);
     this.viewmodel.setGrenadeCount(this.grenade.count);
@@ -573,7 +620,7 @@ export class WeaponSystem {
       this.viewmodel.setC4Owned(this.c4Owned);
       if (!silent) {
         this.callbacks.onToast?.(
-          'C4 EXPLOSIVE [6]  •  HOLD [LMB] WHILE STANDING TO PLANT (3.0s)',
+          'C4 EXPLOSIVE [6]  •  HOLD [LMB] AT BOMBSITE A OR B TO PLANT (3.2s)',
           'rgba(239, 68, 68, 0.9)',
         );
       }
@@ -974,6 +1021,8 @@ export class WeaponSystem {
       c4Planted: this.c4Planted,
       c4CountdownSec: this.c4Planted ? Math.max(0, this.c4DetonateAtSec - nowSec) : 0,
       c4DefuseProgress: this.c4DefuseProgress,
+      inBombSite: this.getPlayerBombSite()?.site ?? null,
+      c4PlantedSite: this.c4PlantedSite,
       medievalMode: this.medievalMode,
       bowCharge: this.bowCharge,
       shieldCharging: nowSec < this.shieldChargeEndSec,
@@ -1381,6 +1430,23 @@ export class WeaponSystem {
 
   private tryStartC4Plant(nowSec: number): void {
     if (!this.c4Owned || this.c4Planted || this.medievalMode) return;
+    if (this.mapType !== 'bomb') {
+      this.callbacks.onToast?.(
+        'C4 PLANTING IS ONLY AVAILABLE IN BOMB DEFUSAL MAPS',
+        'rgba(245,158,11,0.85)',
+      );
+      return;
+    }
+
+    const site = this.getPlayerBombSite();
+    if (this.bombTargets.length > 0 && !site) {
+      this.callbacks.onToast?.(
+        'YOU MUST BE INSIDE BOMBSITE A OR B TO PLANT C4',
+        'rgba(239,68,68,0.88)',
+      );
+      return;
+    }
+
     const grounded = (this.abi.i32[I32.FLAGS] & FL_ONGROUND) !== 0;
     const vf = this.abi.f32;
     const spd = Math.hypot(vf[F32.VEL_X], vf[F32.VEL_Y]);
@@ -1389,6 +1455,7 @@ export class WeaponSystem {
       return;
     }
     this.c4Planting = true;
+    this.c4ActivePlantSite = site;
     this.c4PlantStartSec = nowSec;
     this.c4PlantProgress = 0;
     this.audio.playC4Beep(false);
@@ -1398,16 +1465,29 @@ export class WeaponSystem {
     const grounded = (this.abi.i32[I32.FLAGS] & FL_ONGROUND) !== 0;
     const vf = this.abi.f32;
     const spd = Math.hypot(vf[F32.VEL_X], vf[F32.VEL_Y]);
+    const site = this.getPlayerBombSite();
+
+    if (this.bombTargets.length > 0 && !site) {
+      this.c4Planting = false;
+      this.c4ActivePlantSite = null;
+      this.c4PlantProgress = 0;
+      this.viewmodel.setC4PlantProgress(0);
+      this.callbacks.onToast?.('LEFT BOMBSITE — C4 PLANT INTERRUPTED', 'rgba(245,158,11,0.85)');
+      return;
+    }
+
     if (!grounded || spd > 155) {
       this.c4Planting = false;
+      this.c4ActivePlantSite = null;
       this.c4PlantProgress = 0;
       this.viewmodel.setC4PlantProgress(0);
       this.callbacks.onToast?.('C4 PLANT INTERRUPTED', 'rgba(245,158,11,0.85)');
       return;
     }
 
+    const plantDuration = this.c4ActivePlantSite?.plantTimeSec ?? C4_PLANT_DURATION_SEC;
     const prevStep = Math.floor(this.c4PlantProgress * 6);
-    this.c4PlantProgress = Math.min(1, (nowSec - this.c4PlantStartSec) / C4_PLANT_DURATION_SEC);
+    this.c4PlantProgress = Math.min(1, (nowSec - this.c4PlantStartSec) / Math.max(0.5, plantDuration));
     this.viewmodel.setC4PlantProgress(this.c4PlantProgress);
     const curStep = Math.floor(this.c4PlantProgress * 6);
     if (curStep > prevStep && curStep < 6) {
@@ -1415,7 +1495,9 @@ export class WeaponSystem {
     }
 
     if (this.c4PlantProgress >= 1) {
+      const plantedSite = (site ?? this.c4ActivePlantSite)?.site ?? null;
       this.c4Planting = false;
+      this.c4ActivePlantSite = null;
       this.c4PlantProgress = 0;
       this.c4Owned = false;
       this.viewmodel.setC4Owned(false);
@@ -1424,6 +1506,7 @@ export class WeaponSystem {
       const footZ = vf[F32.POS_Z] - this.physics.getHullHalfZ() + 4;
       this.c4WorldPos = { x: f32(vf[F32.POS_X]), y: f32(vf[F32.POS_Y]), z: f32(footZ) };
       this.c4Planted = true;
+      this.c4PlantedSite = plantedSite;
       this.c4DetonateAtSec = nowSec + C4_FUSE_DURATION_SEC;
       this.c4NextBeepAtSec = nowSec + 1.0;
 
@@ -1435,9 +1518,10 @@ export class WeaponSystem {
       this.physics.addRigidBody(c4Body);
 
       this.audio.playC4Beep(true);
-      this.callbacks.onC4Planted?.({ ...this.c4WorldPos });
+      this.callbacks.onC4Planted?.({ ...this.c4WorldPos }, plantedSite);
+      const siteTag = plantedSite ? ` AT SITE ${plantedSite}` : '';
       this.callbacks.onToast?.(
-        `THE BOMB HAS BEEN PLANTED! (${C4_FUSE_DURATION_SEC}s TIMER)`,
+        `THE BOMB HAS BEEN PLANTED${siteTag}! (${C4_FUSE_DURATION_SEC}s TIMER)`,
         'rgba(239, 68, 68, 0.95)',
       );
 
@@ -1498,7 +1582,9 @@ export class WeaponSystem {
 
   public clearPlantedC4(): void {
     this.c4Planted = false;
+    this.c4PlantedSite = null;
     this.c4Planting = false;
+    this.c4ActivePlantSite = null;
     this.c4PlantProgress = 0;
     this.c4Defusing = false;
     this.c4DefuseProgress = 0;

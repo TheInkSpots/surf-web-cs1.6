@@ -2034,6 +2034,26 @@ export class WorldRenderer {
         );
         endField.position.copy(posThree);
         this.scene.add(endField);
+      } else if (trig.type === 'bomb_target') {
+        const siteField = new THREE.Mesh(
+          boxGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xef4444,
+            transparent: true,
+            opacity: 0.08,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        siteField.position.copy(posThree);
+        this.scene.add(siteField);
+
+        const wire = new THREE.LineSegments(
+          new THREE.EdgesGeometry(boxGeo),
+          new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.45 }),
+        );
+        wire.position.copy(posThree);
+        this.scene.add(wire);
       }
 
       const dbgColors: Record<string, number> = {
@@ -2043,6 +2063,8 @@ export class WorldRenderer {
         push: 0x22d3ee,
         explosion: 0xf97316,
         teleport: 0xf43f5e,
+        bomb_target: 0xef4444,
+        buyzone: 0x38bdf8,
       };
       const col = dbgColors[trig.type] ?? 0xffffff;
       const dbgMesh = new THREE.Mesh(

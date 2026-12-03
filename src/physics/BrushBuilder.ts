@@ -1,7 +1,18 @@
 import { f32 } from '../core/constants';
 
+export type MapType = 'bomb' | 'surf' | 'zombie_escape' | 'medieval';
 
-export type TriggerType = 'start' | 'end' | 'push' | 'teleport' | 'checkpoint' | 'explosion';
+export type BombSiteId = 'A' | 'B';
+
+export type TriggerType =
+  | 'start'
+  | 'end'
+  | 'push'
+  | 'teleport'
+  | 'checkpoint'
+  | 'explosion'
+  | 'bomb_target'
+  | 'buyzone';
 
 export interface PushTriggerMeta {
   mode?: string;
@@ -47,8 +58,23 @@ export interface ExplosionTriggerMeta {
   cooldownTicks?: number;
 }
 
+export interface BombTargetTriggerMeta {
+  site?: BombSiteId;
+  label?: string;
+  plantTimeSec?: number;
+}
+
+export interface BuyZoneTriggerMeta {
+  team?: number;
+}
+
 export type TriggerMeta = Partial<
-  PushTriggerMeta & TeleportTriggerMeta & CheckpointTriggerMeta & ExplosionTriggerMeta
+  PushTriggerMeta &
+    TeleportTriggerMeta &
+    CheckpointTriggerMeta &
+    ExplosionTriggerMeta &
+    BombTargetTriggerMeta &
+    BuyZoneTriggerMeta
 >;
 
 export interface TriggerVolume {
@@ -63,6 +89,40 @@ export interface TriggerVolume {
   meta: TriggerMeta;
 }
 
+export interface BombTargetTrigger {
+  id: string;
+  site: BombSiteId;
+  label: string;
+  plantTimeSec: number;
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+}
+
+export function extractBombTargets(triggers: readonly TriggerVolume[]): BombTargetTrigger[] {
+  const out: BombTargetTrigger[] = [];
+  for (let i = 0; i < triggers.length; i++) {
+    const tr = triggers[i];
+    if (tr.type !== 'bomb_target') continue;
+    const site: BombSiteId = tr.meta.site === 'B' ? 'B' : 'A';
+    out.push({
+      id: tr.id,
+      site,
+      label: tr.meta.label ?? `BOMBSITE ${site}`,
+      plantTimeSec: tr.meta.plantTimeSec ?? 3.2,
+      minX: tr.minX,
+      minY: tr.minY,
+      minZ: tr.minZ,
+      maxX: tr.maxX,
+      maxY: tr.maxY,
+      maxZ: tr.maxZ,
+    });
+  }
+  return out;
+}
 
 export type Vec3Tuple = [number, number, number];
 export type BrushStyle = 'slate' | 'ramp' | 'steep' | 'walkable' | 'booster' | 'finish';
@@ -100,7 +160,6 @@ export interface SurfRampOptions {
   sides?: 'both' | 'left' | 'right';
   style?: BrushStyle;
 }
-
 
 export class BrushBuilder {
   public readonly brushes: ConvexBrush[] = [];
@@ -286,26 +345,59 @@ export class BrushBuilder {
   }
 
   public addTrigger(
-      id: string,
-      type: TriggerType,
-      minX: number,
-      minY: number,
-      minZ: number,
-      maxX: number,
-      maxY: number,
-      maxZ: number,
-      meta: TriggerMeta = {},
-    ): void {
-      this.triggers.push({
-        id,
-        type,
-        minX: f32(Math.min(minX, maxX)),
-        minY: f32(Math.min(minY, maxY)),
-        minZ: f32(Math.min(minZ, maxZ)),
-        maxX: f32(Math.max(minX, maxX)),
-        maxY: f32(Math.max(minY, maxY)),
-        maxZ: f32(Math.max(minZ, maxZ)),
-        meta,
-      });
-    }
+    id: string,
+    type: TriggerType,
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    meta: TriggerMeta = {},
+  ): void {
+    this.triggers.push({
+      id,
+      type,
+      minX: f32(Math.min(minX, maxX)),
+      minY: f32(Math.min(minY, maxY)),
+      minZ: f32(Math.min(minZ, maxZ)),
+      maxX: f32(Math.max(minX, maxX)),
+      maxY: f32(Math.max(minY, maxY)),
+      maxZ: f32(Math.max(minZ, maxZ)),
+      meta,
+    });
+  }
+
+  /** Register a Bomb Defusal plant zone (Bombsite A or B) with configurable plant channel time */
+  public addBombTargetTrigger(
+    id: string,
+    site: BombSiteId,
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+    meta: Omit<BombTargetTriggerMeta, 'site'> = {},
+  ): void {
+    this.addTrigger(id, 'bomb_target', minX, minY, minZ, maxX, maxY, maxZ, {
+      site,
+      label: meta.label ?? `BOMBSITE ${site}`,
+      plantTimeSec: meta.plantTimeSec ?? 3.2,
+    });
+  }
+
+  /** Register an explicit spawn BuyZoneTrigger volume */
+  public addBuyZoneTrigger(
+    id: string,
+    team: number,
+    minX: number,
+    minY: number,
+    minZ: number,
+    maxX: number,
+    maxY: number,
+    maxZ: number,
+  ): void {
+    this.addTrigger(id, 'buyzone', minX, minY, minZ, maxX, maxY, maxZ, { team });
+  }
 }

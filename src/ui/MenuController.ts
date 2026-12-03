@@ -2,6 +2,7 @@
 import { f32 } from '../core/constants';
 import { F32, I32, MAX_ACTORS, PhysicsMemoryAbi } from '../core/memoryAbi';
 import { DEFAULT_MAP_ID, getMapById, MAP_LIST, MapId } from '../maps/mapRegistry';
+import { formatMapTypeLabel } from '../gameplay/GameRulesEngine';
 
 export const MAX_BOT_COUNT = MAX_ACTORS - 1; // Slot 0 is reserved for the local player
 
@@ -436,7 +437,9 @@ export class MenuController {
     }
 
     const badge = document.getElementById('map-tier-badge');
-    if (badge) badge.textContent = `${def.difficulty} • ${def.stages} STAGES`;
+    if (badge) {
+      badge.textContent = `${formatMapTypeLabel(def.mapType)} • ${def.difficulty} • ${def.stages} STAGES`;
+    }
     if (this.mapDescEl) this.mapDescEl.textContent = `${def.name} — ${def.description}`;
   }
 

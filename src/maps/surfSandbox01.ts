@@ -1,5 +1,5 @@
 import { f32 } from '../core/constants';
-import { BrushBuilder, BrushStyle, ConvexBrush, TriggerVolume } from '../physics/BrushBuilder';
+import { BrushBuilder, BrushStyle, ConvexBrush, MapType, TriggerVolume } from '../physics/BrushBuilder';
 import { createBoxRigidBody, SourceRigidBody, SpawnPoint } from '../physics/GoldSrcPhysicsEngine';
 
 export interface WorldSign {
@@ -18,6 +18,7 @@ export interface MapBuildResult {
   signs: WorldSign[];
   spawn: SpawnPoint;
   createRigidBodies: () => SourceRigidBody[];
+  mapType?: MapType;
 }
 
 export function buildSurfSandbox01(): MapBuildResult {

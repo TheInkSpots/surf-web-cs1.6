@@ -318,6 +318,30 @@ export function buildDeDust2(): Dust2MapBuildResult {
     { x: -1340, y: 325, z: 220, yaw: Math.PI * 0.5, text: 'UPPER B TUNNELS', color: '#a78bfa', scale: 0.78 },
   );
 
+  // BombTargetTrigger volumes for Bombsite A (East elevated deck) and Bombsite B (West platform)
+  builder.addBombTargetTrigger(
+    'trig_bombsite_a',
+    'A',
+    940,
+    1120,
+    120,
+    1460,
+    1560,
+    260,
+    { label: 'BOMBSITE A', plantTimeSec: 3.2 },
+  );
+  builder.addBombTargetTrigger(
+    'trig_bombsite_b',
+    'B',
+    -1580,
+    1180,
+    40,
+    -1100,
+    1600,
+    190,
+    { label: 'BOMBSITE B', plantTimeSec: 3.2 },
+  );
+
   // Global fail-safe teleport below floor
   builder.addTrigger('trig_tp_fail', 'teleport', -2400, -2400, -600, 2400, 2400, -180, {
     dest: spawn,
@@ -344,8 +368,8 @@ export function buildDeDust2(): Dust2MapBuildResult {
       { id: 9, x: 1280, y: -780, z: 38, radius: 48, flags: [], edges: [{ to: 8 }, { to: 10 }] },
       { id: 10, x: 1320, y: -220, z: 38, radius: 56, flags: [], edges: [{ to: 9 }, { to: 11 }] },
       { id: 11, x: 1400, y: 660, z: 38, radius: 56, flags: [], edges: [{ to: 10 }, { to: 12 }] },
-      { id: 12, x: 1400, y: 1120, z: 166, radius: 64, flags: ['bombsite'], edges: [{ to: 11 }, { to: 13 }, { to: 22 }] },
-      { id: 13, x: 960, y: 1060, z: 166, radius: 60, flags: ['bombsite'], edges: [{ to: 12 }, { to: 22 }, { to: 23 }] },
+      { id: 12, x: 1400, y: 1120, z: 166, radius: 64, flags: ['bombsite_a'], edges: [{ to: 11 }, { to: 13 }, { to: 22 }] },
+      { id: 13, x: 960, y: 1060, z: 166, radius: 60, flags: ['bombsite_a'], edges: [{ to: 12 }, { to: 22 }, { to: 23 }] },
 
       // Catwalk / Short A
       { id: 14, x: 250, y: -340, z: 38, radius: 44, flags: [], edges: [{ to: 3 }, { to: 4 }, { to: 23 }] },
@@ -355,12 +379,12 @@ export function buildDeDust2(): Dust2MapBuildResult {
       { id: 16, x: -1300, y: -1430, z: 38, radius: 56, flags: ['t_spawn'], edges: [{ to: 15 }, { to: 18 }] },
       { id: 17, x: -680, y: 0, z: 38, radius: 48, flags: [], edges: [{ to: 3 }, { to: 18 }] },
       { id: 18, x: -1320, y: 0, z: 38, radius: 56, flags: [], edges: [{ to: 16 }, { to: 17 }, { to: 19 }] },
-      { id: 19, x: -1320, y: 680, z: 38, radius: 64, flags: ['bombsite'], edges: [{ to: 18 }, { to: 20 }] },
-      { id: 20, x: -680, y: 840, z: 38, radius: 56, flags: ['bombsite'], edges: [{ to: 19 }, { to: 1 }] },
+      { id: 19, x: -1320, y: 680, z: 38, radius: 64, flags: ['bombsite_b'], edges: [{ to: 18 }, { to: 20 }] },
+      { id: 20, x: -680, y: 840, z: 38, radius: 56, flags: ['bombsite_b'], edges: [{ to: 19 }, { to: 1 }] },
 
       // CT A-Ramp & Catwalk Bridge Connectors
       { id: 21, x: 360, y: 1260, z: 38, radius: 48, flags: ['ct_spawn'], edges: [{ to: 0 }, { to: 22 }] },
-      { id: 22, x: 740, y: 1260, z: 166, radius: 52, flags: ['bombsite'], edges: [{ to: 21 }, { to: 12 }, { to: 13 }] },
+      { id: 22, x: 740, y: 1260, z: 166, radius: 52, flags: ['bombsite_a'], edges: [{ to: 21 }, { to: 12 }, { to: 13 }] },
       { id: 23, x: 260, y: 800, z: 166, radius: 48, flags: [], edges: [{ to: 14 }, { to: 13 }] },
     ];
 
@@ -388,6 +412,7 @@ export function buildDeDust2(): Dust2MapBuildResult {
   ];
 
   return {
+    mapType: 'bomb',
     brushes: builder.brushes as ConvexBrush[],
     triggers: builder.triggers as TriggerVolume[],
     signs,

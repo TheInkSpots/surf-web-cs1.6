@@ -2,6 +2,8 @@
 import { MoveState } from '../core/constants';
 import { KeyState } from '../gameplay/InputController';
 import { RunTracker } from '../gameplay/RunTracker';
+import { RoundPhase } from '../gameplay/GameRulesEngine';
+import { BombSiteId } from '../physics/BrushBuilder';
 import { PlayerVitalState, SourceVehicle } from '../physics/GoldSrcPhysicsEngine';
 import { TeamId } from '../core/memoryAbi';
 
@@ -37,7 +39,12 @@ export interface MatchHudState {
   ctAlive: number;
   roundNumber: number;
   roundTimerSec: number;
-  phase: 'FREEZETIME' | 'LIVE' | 'ROUND_END';
+  phase: RoundPhase;
+  plantedSite?: BombSiteId | null;
+  winBanner?: string | null;
+  spawnProtected?: boolean;
+  winBonus?: number;
+  lossBonus?: number;
   rows?: ScoreboardRow[];
 }
 export interface HeldPropTelemetry {
@@ -180,147 +187,219 @@ export class HudController {
   private lastBestRun = -1;
   private lastGrenadeText = '';
 
-  // Match HUD, Kill Feed & Scoreboard DOM refs
-    private readonly elMatchHud = document.getElementById('match-hud');
-    private readonly elScoreT = document.getElementById('score-t');
-    private readonly elScoreCt = document.getElementById('score-ct');
-    private readonly elAliveT = document.getElementById('alive-t');
-    private readonly elAliveCt = document.getElementById('alive-ct');
-    private readonly elRoundTimer = document.getElementById('round-timer');
-    private readonly elRoundPhase = document.getElementById('round-phase');
-    private readonly elRoundNum = document.getElementById('round-num');
-    private readonly elKillFeed = document.getElementById('kill-feed');
-    private readonly elScoreboard = document.getElementById('scoreboard-overlay');
-    private readonly elSbRoundMeta = document.getElementById('sb-round-meta');
-    private readonly elSbScoreT = document.getElementById('sb-score-t');
-    private readonly elSbScoreCt = document.getElementById('sb-score-ct');
-    private readonly elSbBodyT = document.getElementById('sb-body-t');
-    private readonly elSbBodyCt = document.getElementById('sb-body-ct');
+  // Match HUD, Kill Feed, Round Banner & Scoreboard DOM refs
+  private readonly elMatchHud = document.getElementById('match-hud');
+  private readonly elScoreT = document.getElementById('score-t');
+  private readonly elScoreCt = document.getElementById('score-ct');
+  private readonly elAliveT = document.getElementById('alive-t');
+  private readonly elAliveCt = document.getElementById('alive-ct');
+  private readonly elRoundTimer = document.getElementById('round-timer');
+  private readonly elRoundPhase = document.getElementById('round-phase');
+  private readonly elRoundNum = document.getElementById('round-num');
+  private readonly elKillFeed = document.getElementById('kill-feed');
+  private readonly elScoreboard = document.getElementById('scoreboard-overlay');
+  private readonly elSbRoundMeta = document.getElementById('sb-round-meta');
+  private readonly elSbScoreT = document.getElementById('sb-score-t');
+  private readonly elSbScoreCt = document.getElementById('sb-score-ct');
+  private readonly elSbBodyT = document.getElementById('sb-body-t');
+  private readonly elSbBodyCt = document.getElementById('sb-body-ct');
+  private elRoundBanner: HTMLElement | null = null;
+  private elRoundBannerTitle: HTMLElement | null = null;
+  private elRoundBannerSub: HTMLElement | null = null;
 
-    private readonly killFeed: KillFeedEntry[] = [];
-    private nextKillId = 1;
-    private scoreboardVisible = false;
-    private lastScoreboardRenderMs = 0;
+  private readonly killFeed: KillFeedEntry[] = [];
+  private nextKillId = 1;
+  private scoreboardVisible = false;
+  private lastScoreboardRenderMs = 0;
 
-    public setScoreboardVisible(visible: boolean): void {
-      this.scoreboardVisible = visible;
-      this.elScoreboard?.classList.toggle('hidden', !visible);
-    }
+  public setScoreboardVisible(visible: boolean): void {
+    this.scoreboardVisible = visible;
+    this.elScoreboard?.classList.toggle('hidden', !visible);
+  }
 
-    public pushKillFeed(entry: Omit<KillFeedEntry, 'id' | 'expiresAtMs'>, ttlMs = 5000): void {
-      this.killFeed.unshift({
-        ...entry,
-        id: this.nextKillId++,
-        expiresAtMs: performance.now() + ttlMs,
-      });
-      if (this.killFeed.length > 5) this.killFeed.length = 5;
-      this.renderKillFeed(performance.now());
-    }
+  public pushKillFeed(entry: Omit<KillFeedEntry, 'id' | 'expiresAtMs'>, ttlMs = 5000): void {
+    this.killFeed.unshift({
+      ...entry,
+      id: this.nextKillId++,
+      expiresAtMs: performance.now() + ttlMs,
+    });
+    if (this.killFeed.length > 5) this.killFeed.length = 5;
+    this.renderKillFeed(performance.now());
+  }
 
-    private renderKillFeed(nowMs: number): void {
-      if (!this.elKillFeed) return;
-      let changed = false;
-      for (let i = this.killFeed.length - 1; i >= 0; i--) {
-        if (nowMs >= this.killFeed[i].expiresAtMs) {
-          this.killFeed.splice(i, 1);
-          changed = true;
-        }
-      }
-      if (!changed && this.elKillFeed.childElementCount === this.killFeed.length) return;
-
-      this.elKillFeed.innerHTML = '';
-      for (const k of this.killFeed) {
-        const row = document.createElement('div');
-        row.className = `kf-item${k.isLocalInvolved ? ' kf-local' : ''}`;
-
-        const killer = document.createElement('span');
-        killer.className = k.killerTeam === TeamId.T ? 'kf-t' : 'kf-ct';
-        killer.textContent = k.killerName;
-
-        const wpn = document.createElement('span');
-        wpn.className = 'kf-wpn';
-        wpn.textContent = k.weapon.toUpperCase();
-
-        const victim = document.createElement('span');
-        victim.className = k.victimTeam === TeamId.T ? 'kf-t' : 'kf-ct';
-        victim.textContent = k.victimName;
-
-        row.append(killer, wpn);
-        if (k.headshot) {
-          const hs = document.createElement('span');
-          hs.className = 'kf-hs';
-          hs.textContent = '[HS]';
-          row.append(hs);
-        }
-        row.append(victim);
-        this.elKillFeed.append(row);
+  private renderKillFeed(nowMs: number): void {
+    if (!this.elKillFeed) return;
+    let changed = false;
+    for (let i = this.killFeed.length - 1; i >= 0; i--) {
+      if (nowMs >= this.killFeed[i].expiresAtMs) {
+        this.killFeed.splice(i, 1);
+        changed = true;
       }
     }
+    if (!changed && this.elKillFeed.childElementCount === this.killFeed.length) return;
 
-    private updateMatchHud(match: MatchHudState, nowMs: number): void {
-      if (this.elMatchHud) {
-        this.elMatchHud.classList.toggle('hidden', !match.active);
+    this.elKillFeed.innerHTML = '';
+    for (const k of this.killFeed) {
+      const row = document.createElement('div');
+      row.className = `kf-item${k.isLocalInvolved ? ' kf-local' : ''}`;
+
+      const killer = document.createElement('span');
+      killer.className = k.killerTeam === TeamId.T ? 'kf-t' : 'kf-ct';
+      killer.textContent = k.killerName;
+
+      const wpn = document.createElement('span');
+      wpn.className = 'kf-wpn';
+      wpn.textContent = k.weapon.toUpperCase();
+
+      const victim = document.createElement('span');
+      victim.className = k.victimTeam === TeamId.T ? 'kf-t' : 'kf-ct';
+      victim.textContent = k.victimName;
+
+      row.append(killer, wpn);
+      if (k.headshot) {
+        const hs = document.createElement('span');
+        hs.className = 'kf-hs';
+        hs.textContent = '[HS]';
+        row.append(hs);
       }
-      if (!match.active) return;
+      row.append(victim);
+      this.elKillFeed.append(row);
+    }
+  }
 
-      const secs = Math.max(0, Math.ceil(match.roundTimerSec));
-      const mm = String(Math.floor(secs / 60)).padStart(2, '0');
-      const ss = String(secs % 60).padStart(2, '0');
-      const clockStr = `${mm}:${ss}`;
+  private formatPhaseLabel(match: MatchHudState): string {
+    switch (match.phase) {
+      case 'Invulnerable_TIME':
+        return 'SPAWN PROTECT';
+      case 'LIVE_ROUND':
+        return 'LIVE';
+      case 'BOMB_PLANTED':
+        return match.plantedSite ? `C4 SITE ${match.plantedSite}` : 'C4 LIVE';
+      case 'ROUND_END':
+        return 'ROUND END';
+    }
+  }
 
-      if (this.elScoreT) this.elScoreT.textContent = String(match.tScore);
-      if (this.elScoreCt) this.elScoreCt.textContent = String(match.ctScore);
-      if (this.elAliveT) this.elAliveT.textContent = `${match.tAlive} alive`;
-      if (this.elAliveCt) this.elAliveCt.textContent = `${match.ctAlive} alive`;
-      if (this.elRoundNum) this.elRoundNum.textContent = `R${match.roundNumber}`;
-      if (this.elRoundPhase) this.elRoundPhase.textContent = match.phase;
-      if (this.elRoundTimer) {
-        this.elRoundTimer.textContent = clockStr;
-        this.elRoundTimer.classList.toggle('low', match.phase === 'LIVE' && secs <= 15);
-      }
+  private updateMatchHud(match: MatchHudState, nowMs: number): void {
+    if (this.elMatchHud) {
+      this.elMatchHud.classList.toggle('hidden', !match.active);
+    }
+    if (!match.active) {
+      this.elRoundBanner?.classList.remove('visible');
+      return;
+    }
 
-      // Re-render full scoreboard at ~5 Hz while visible
-      if (this.scoreboardVisible && match.rows && nowMs - this.lastScoreboardRenderMs > 180) {
-        this.lastScoreboardRenderMs = nowMs;
-        if (this.elSbRoundMeta) {
-          this.elSbRoundMeta.textContent = `ROUND ${match.roundNumber} • ${match.phase} • ${clockStr}`;
-        }
-        if (this.elSbScoreT) this.elSbScoreT.textContent = String(match.tScore);
-        if (this.elSbScoreCt) this.elSbScoreCt.textContent = String(match.ctScore);
-        this.fillScoreboardTeam(this.elSbBodyT, match.rows, TeamId.T);
-        this.fillScoreboardTeam(this.elSbBodyCt, match.rows, TeamId.CT);
+    const secs = Math.max(0, Math.ceil(match.roundTimerSec));
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+    const clockStr = `${mm}:${ss}`;
+    const phaseLabel = this.formatPhaseLabel(match);
+
+    if (this.elScoreT) this.elScoreT.textContent = String(match.tScore);
+    if (this.elScoreCt) this.elScoreCt.textContent = String(match.ctScore);
+    if (this.elAliveT) this.elAliveT.textContent = `${match.tAlive} alive`;
+    if (this.elAliveCt) this.elAliveCt.textContent = `${match.ctAlive} alive`;
+    if (this.elRoundNum) this.elRoundNum.textContent = `R${match.roundNumber}`;
+    if (this.elRoundPhase) {
+      this.elRoundPhase.textContent = phaseLabel;
+      this.elRoundPhase.classList.toggle('phase-protect', match.phase === 'Invulnerable_TIME');
+      this.elRoundPhase.classList.toggle('phase-bomb', match.phase === 'BOMB_PLANTED');
+      this.elRoundPhase.classList.toggle('phase-end', match.phase === 'ROUND_END');
+    }
+    if (this.elRoundTimer) {
+      this.elRoundTimer.textContent = clockStr;
+      this.elRoundTimer.classList.toggle(
+        'low',
+        match.phase === 'BOMB_PLANTED' || (match.phase === 'LIVE_ROUND' && secs <= 15),
+      );
+    }
+
+    // Centered Round-End Win Banner or Spawn Protection notice
+    if (this.elRoundBanner && this.elRoundBannerTitle && this.elRoundBannerSub) {
+      if (match.phase === 'ROUND_END' && match.winBanner) {
+        this.elRoundBannerTitle.textContent = match.winBanner;
+        const payoutNote =
+          match.winBonus || match.lossBonus
+            ? ` • WIN +$${match.winBonus ?? 0} / LOSS +$${match.lossBonus ?? 0}`
+            : '';
+        this.elRoundBannerSub.textContent = `CT ${match.ctScore} : ${match.tScore} T${payoutNote} • NEXT ROUND IN ${secs}s`;
+        this.elRoundBanner.classList.add('visible');
+        this.elRoundBanner.classList.remove('banner-protect');
+      } else if (match.phase === 'Invulnerable_TIME' && match.spawnProtected) {
+        this.elRoundBannerTitle.textContent = `ROUND ${match.roundNumber} — SPAWN PROTECTION`;
+        this.elRoundBannerSub.textContent = `INVULNERABLE FOR ${match.roundTimerSec.toFixed(1)}s • PRESS [B] TO BUY LOADOUT`;
+        this.elRoundBanner.classList.add('visible', 'banner-protect');
+      } else {
+        this.elRoundBanner.classList.remove('visible', 'banner-protect');
       }
     }
 
-    private fillScoreboardTeam(
-      tbody: HTMLElement | null,
-      rows: ScoreboardRow[],
-      team: TeamId,
-    ): void {
-      if (!tbody) return;
-      const filtered = rows
-        .filter((r) => r.team === team)
-        .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-
-      tbody.innerHTML = '';
-      for (const r of filtered) {
-        const tr = document.createElement('tr');
-        if (!r.alive) tr.classList.add('sb-row-dead');
-        if (r.isLocal) tr.classList.add('sb-row-local');
-        tr.innerHTML = `
-          <td>${r.name}</td>
-          <td>${r.alive ? r.hp : 'DEAD'}</td>
-          <td>${r.kills}</td>
-          <td>${r.deaths}</td>
-          <td>$${r.cash}</td>
-        `;
-        tbody.append(tr);
+    // Re-render full scoreboard at ~5 Hz while visible
+    if (this.scoreboardVisible && match.rows && nowMs - this.lastScoreboardRenderMs > 180) {
+      this.lastScoreboardRenderMs = nowMs;
+      if (this.elSbRoundMeta) {
+        this.elSbRoundMeta.textContent = `ROUND ${match.roundNumber} • ${phaseLabel} • ${clockStr}`;
       }
+      if (this.elSbScoreT) this.elSbScoreT.textContent = String(match.tScore);
+      if (this.elSbScoreCt) this.elSbScoreCt.textContent = String(match.ctScore);
+      this.fillScoreboardTeam(this.elSbBodyT, match.rows, TeamId.T);
+      this.fillScoreboardTeam(this.elSbBodyCt, match.rows, TeamId.CT);
     }
+  }
+
+  private fillScoreboardTeam(
+    tbody: HTMLElement | null,
+    rows: ScoreboardRow[],
+    team: TeamId,
+  ): void {
+    if (!tbody) return;
+    const filtered = rows
+      .filter((r) => r.team === team)
+      .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+
+    tbody.innerHTML = '';
+    for (const r of filtered) {
+      const tr = document.createElement('tr');
+      if (!r.alive) tr.classList.add('sb-row-dead');
+      if (r.isLocal) tr.classList.add('sb-row-local');
+      tr.innerHTML = `
+        <td>${r.name}</td>
+        <td>${r.alive ? r.hp : 'DEAD'}</td>
+        <td>${r.kills}</td>
+        <td>${r.deaths}</td>
+        <td>$${r.cash}</td>
+      `;
+      tbody.append(tr);
+    }
+  }
+
   constructor(runTracker: RunTracker) {
     this.runTracker = runTracker;
     this.ensureSlot5Element();
+    this.ensureRoundBannerElement();
     this.refreshPbDisplay();
+  }
+
+  /** Create centered round win / spawn protection banner inside #hud if missing */
+  private ensureRoundBannerElement(): void {
+    const existing = document.getElementById('round-banner');
+    if (existing) {
+      this.elRoundBanner = existing;
+      this.elRoundBannerTitle = existing.querySelector<HTMLElement>('.rb-title');
+      this.elRoundBannerSub = existing.querySelector<HTMLElement>('.rb-sub');
+      return;
+    }
+    const hudRoot = document.getElementById('hud') ?? document.body;
+    const banner = document.createElement('div');
+    banner.id = 'round-banner';
+    banner.innerHTML = `
+      <div class="rb-title"></div>
+      <div class="rb-sub"></div>
+    `;
+    hudRoot.appendChild(banner);
+    this.elRoundBanner = banner;
+    this.elRoundBannerTitle = banner.querySelector<HTMLElement>('.rb-title');
+    this.elRoundBannerSub = banner.querySelector<HTMLElement>('.rb-sub');
   }
 
   /** Locate existing Slot 5 weapon card or inject one next to the existing .weapon-slot cards */
@@ -506,9 +585,9 @@ export class HudController {
       this.updateSubsystems(snap.subsystems);
     }
     this.renderKillFeed(snap.now);
-        if (snap.match) {
-          this.updateMatchHud(snap.match, snap.now);
-        }
+    if (snap.match) {
+      this.updateMatchHud(snap.match, snap.now);
+    }
   }
 
   private updateSubsystems(sub: SubsystemTelemetry): void {

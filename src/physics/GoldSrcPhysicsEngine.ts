@@ -1287,6 +1287,15 @@ export class GoldSrcPhysicsEngine {
 
   public solidTeammates = true; // mp_solid_teammates
   public friendlyFire = false;  // mp_friendlyfire
+  public spawnProtectionActive = false; // Invulnerable_TIME grace period
+
+  public setSpawnProtection(active: boolean): void {
+    this.spawnProtectionActive = active;
+  }
+
+  public isSpawnProtected(): boolean {
+    return this.spawnProtectionActive;
+  }
   //private activeActorId = 0;
 
   /** Register or respawn an actor in slot 0..MAX_ACTORS-1 */
@@ -1544,7 +1553,7 @@ export class GoldSrcPhysicsEngine {
     const i32Arr = this.abi.i32;
     const f32Arr = this.abi.f32;
 
-    if (i32Arr[idxI + ActorI32.ALIVE] === 0) {
+    if (this.spawnProtectionActive || i32Arr[idxI + ActorI32.ALIVE] === 0) {
       return { appliedDamage: 0, armorAbsorbed: 0, hitGroup, killed: false };
     }
 
@@ -2300,7 +2309,7 @@ export class GoldSrcPhysicsEngine {
     }
 
     public damagePlayer(amount: number, source: 'fall' | 'explosion' | 'hazard'): void {
-        if (this.vitals.dead || amount <= 0) return;
+        if (this.spawnProtectionActive || this.vitals.dead || amount <= 0) return;
         const dmg = Math.max(1, Math.round(amount));
         this.vitals.hp = Math.max(0, this.vitals.hp - dmg);
         this.abi.i32[ACTOR_I32_BASE_INDEX + ActorI32.HP] = this.vitals.hp;

@@ -19,6 +19,7 @@ import {
   PhysicsMemoryAbi,
   TeamId,
 } from '../core/memoryAbi';
+import { extractBombTargets, MapType } from '../physics/BrushBuilder';
 import {
   CheckpointState,
   computeAngleVectors,
@@ -52,6 +53,7 @@ import { getWeaponSpec, WeaponId } from '../gameplay/WeaponCatalog';
 import { EconomySystem, PRICE_HE_GRENADE } from '../gameplay/EconomySystem';
 import { BotController, MapNavGraph, NavWaypoint } from '../gameplay/BotController';
 import { TeamMatchManager } from '../gameplay/TeamMatchManager';
+import { formatMapTypeLabel, GameRulesEngine } from '../gameplay/GameRulesEngine';
 import {
   HudController,
   InteractPrompt,
@@ -113,6 +115,7 @@ export class SurfApp {
   private readonly menu: MenuController;
 
   private currentMapId: MapId = DEFAULT_MAP_ID;
+  private currentMapType: MapType = 'surf';
   private currentMapData!: ExtendedMapBuildResult;
   private createInitialRigidBodies!: () => SourceRigidBody[];
   private physics!: GoldSrcPhysicsEngine;
@@ -121,11 +124,11 @@ export class SurfApp {
   private weapons!: WeaponSystem;
   private bots!: BotController;
   private matchManager!: TeamMatchManager;
+  private rules!: GameRulesEngine;
 
   // T vs. CT match state & bot configuration
   private playerTeam: TeamId = TeamId.CT;
   private botConfig: BotMatchConfig = { ...DEFAULT_BOT_MATCH_CONFIG };
-  private roundRestartAtTick = 0;
   private readonly actorNames: string[] = [
     'YOU',
     'BOT Maverick',
@@ -146,12 +149,7 @@ export class SurfApp {
   ];
   private readonly actorKills = new Int32Array(MAX_ACTORS);
   private readonly actorDeaths = new Int32Array(MAX_ACTORS);
-  private matchActive = true;
-  private tScore = 0;
-  private ctScore = 0;
-  private roundNumber = 1;
-  private roundTimerSec = 115;
-  private roundPhase: 'FREEZETIME' | 'LIVE' | 'ROUND_END' = 'LIVE';
+  private matchActive = false;
 
   private activeCheckpoint: CheckpointState | null = null;
   private customCheckpoint: CheckpointState | null = null;
@@ -180,7 +178,10 @@ export class SurfApp {
     this.currentMapId = initialMapId;
     this.hud = new HudController(this.runTracker);
 
-    const initialMap = getMapById(initialMapId).build() as ExtendedMapBuildResult;
+    const initialDef = getMapById(initialMapId);
+    const initialMap = initialDef.build() as ExtendedMapBuildResult;
+    this.botConfig.enabled = initialDef.defaultBotsEnabled;
+    this.matchActive = this.botConfig.enabled;
 
     this.buyMenu = new BuyMenuController({
       onBuyWeapon: (weaponId) => this.handleBuyWeapon(weaponId),
@@ -452,13 +453,11 @@ export class SurfApp {
     if (!this.matchManager || !this.physics) return;
 
     if (rosterChanged) {
-      this.roundRestartAtTick = 0;
-      this.roundTimerSec = 115;
-      this.roundPhase = 'LIVE';
       this.actorKills.fill(0);
       this.actorDeaths.fill(0);
       this.physics.restoreVitals();
       this.buyMenu.close();
+      this.resetSubsystems();
 
       const pSpawn = this.matchManager.configure(
         {
@@ -469,6 +468,7 @@ export class SurfApp {
         this.playerTeam,
         this.botConfig,
       );
+      this.rules?.configureMatch(this.currentMapType, this.matchActive, true);
       this.weapons?.resetLoadout({
         team: this.playerTeam,
         matchActive: this.matchActive,
@@ -489,10 +489,17 @@ export class SurfApp {
   public loadMap(mapId: MapId, prebuilt?: MapBuildResult, announce = true): void {
     const def = getMapById(mapId);
     const mapData = (prebuilt ?? def.build()) as ExtendedMapBuildResult;
+    const mapType: MapType = mapData.mapType ?? def.mapType;
 
     this.currentMapId = mapId;
+    this.currentMapType = mapType;
     this.currentMapData = mapData;
     this.createInitialRigidBodies = mapData.createRigidBodies;
+
+    // Apply each map's default bot configuration (surf maps default to no bots unless enabled)
+    this.botConfig.enabled = def.defaultBotsEnabled;
+    this.matchActive = this.botConfig.enabled;
+    this.menu.setBotConfig(this.botConfig);
 
     this.activeCheckpoint = null;
     this.customCheckpoint = null;
@@ -501,13 +508,6 @@ export class SurfApp {
     this.drivingVehicleId = null;
     this.prevChassisYaw = null;
     this.gravityGunActive = false;
-    this.roundRestartAtTick = 0;
-    this.tScore = 0;
-    this.ctScore = 0;
-    this.roundNumber = 1;
-    this.roundTimerSec = 115;
-    this.roundPhase = 'LIVE';
-    this.matchActive = this.botConfig.enabled;
     this.actorKills.fill(0);
     this.actorDeaths.fill(0);
     this.runTracker.reset();
@@ -766,6 +766,56 @@ export class SurfApp {
     );
     this.matchManager.resetScores();
 
+    // Initialize 4-phase Round State Machine (Invulnerable_TIME -> LIVE_ROUND -> BOMB_PLANTED -> ROUND_END)
+    this.rules = new GameRulesEngine(this.matchManager, this.economy, {
+      onSpawnProtectionChanged: (active) => {
+        this.physics.setSpawnProtection(active);
+      },
+      onPhaseChange: (phase, prevPhase, state) => {
+        if (phase === 'LIVE_ROUND' && prevPhase === 'Invulnerable_TIME') {
+          this.hud.showToast(
+            `ROUND ${state.roundNumber} LIVE — SPAWN PROTECTION ENDED`,
+            'rgba(52, 211, 153, 0.85)',
+          );
+        } else if (phase === 'BOMB_PLANTED') {
+          const siteTag = state.plantedSite ? ` AT SITE ${state.plantedSite}` : '';
+          this.hud.showToast(
+            `C4 PLANTED${siteTag} — 45s TO DETONATION`,
+            'rgba(239, 68, 68, 0.92)',
+          );
+        }
+      },
+      onRoundEnd: (winner, _viaObjective, bannerText, snap) => {
+        this.audio.playFinishChime();
+        this.hud.showToast(
+          `${bannerText}  •  CT ${snap.ctScore} : ${snap.tScore} T  (WIN +$${snap.winBonus} / LOSS +$${snap.lossBonus})`,
+          winner === TeamId.CT ? 'rgba(56, 189, 248, 0.92)' : 'rgba(239, 68, 68, 0.92)',
+        );
+      },
+      onNextRoundStart: (roundNumber, state) => {
+        const vi = this.abi.i32;
+        const playerSurvived =
+          !this.physics.getVitals().dead &&
+          vi[ACTOR_I32_BASE_INDEX + ActorI32.ALIVE] === 1;
+
+        this.buyMenu.close();
+        this.physics.restoreVitals();
+        this.resetSubsystems();
+        const pSpawn = this.matchManager.startNewRound(vi[I32.TICK], true);
+        this.weapons.resetLoadout({
+          team: this.playerTeam,
+          matchActive: this.matchActive,
+          preserveSurvived: true,
+          playerAlive: playerSurvived,
+        });
+        this.input.resetView(pSpawn.yaw, pSpawn.pitch);
+        this.hud.showToast(
+          `ROUND ${roundNumber} — SPAWN PROTECTION (${Math.round(state.phaseTimerSec)}s) • BUY WINDOW [B]`,
+          'rgba(56, 189, 248, 0.88)',
+        );
+      },
+    });
+
     this.weapons = new WeaponSystem(
       this.abi,
       this.physics,
@@ -797,24 +847,26 @@ export class SurfApp {
             hitGroup === HitGroup.HEAD ? 'rgba(239, 68, 68, 0.95)' : 'rgba(52, 211, 153, 0.85)',
           );
         },
-        onC4Planted: (pos) => {
+        onC4Planted: (pos, site) => {
           this.bots.notifySoundEvent(0, pos, 2800, this.abi.i32[I32.TICK]);
+          this.rules.onBombPlanted(site, this.weapons.getC4CountdownSec(performance.now() * 0.001));
         },
         onC4Defused: () => {
-          if (this.roundPhase === 'LIVE' && this.roundRestartAtTick === 0) {
-            this.finishRound(TeamId.CT, true, 'BOMB HAS BEEN DEFUSED — COUNTER-TERRORISTS WIN');
-          }
+          this.rules.onBombDefused();
         },
         onC4Detonated: () => {
-          if (this.roundPhase === 'LIVE' && this.roundRestartAtTick === 0) {
-            this.finishRound(TeamId.T, true, 'TARGET BOMBED — TERRORISTS WIN');
-          }
+          this.rules.onBombDetonated();
         },
         hasDefuseKit: () => this.economy.hasDefuseKit(0),
       },
     );
 
+    this.weapons.configureBombTargets(extractBombTargets(mapData.triggers), mapType);
+    if (mapType === 'medieval') {
+      this.weapons.setMedievalMode(true);
+    }
     this.bots.setMedievalMode(this.weapons.isMedievalMode());
+
     this.physics.teleportToSpawn(false);
     const pSpawn = this.matchManager.configure(
       {
@@ -825,6 +877,7 @@ export class SurfApp {
       this.playerTeam,
       this.botConfig,
     );
+    this.rules.configureMatch(mapType, this.matchActive, true);
     this.weapons.resetLoadout({
       team: this.playerTeam,
       matchActive: this.matchActive,
@@ -835,10 +888,14 @@ export class SurfApp {
 
     if (announce) {
       const teamLabel = this.playerTeam === TeamId.CT ? 'CT' : 'T';
+      const modeTag = formatMapTypeLabel(mapType);
       const botSummary = this.botConfig.enabled
         ? `TEAM ${teamLabel} (${this.botConfig.ctCount} CT vs ${this.botConfig.tCount} T)  •  [B] BUY MENU  •  [F4] MEDIEVAL  •  [M] SWAP TEAM`
-        : 'SOLO MODE  •  [B] BUY ARSENAL  •  [F4] MEDIEVAL MODE';
-      this.hud.showToast(`LOADED ${def.name.toUpperCase()}  •  ${botSummary}`, 'rgba(56,189,248,0.85)');
+        : 'SOLO MODE (NO BOTS)  •  [B] BUY ARSENAL  •  [F4] MEDIEVAL MODE';
+      this.hud.showToast(
+        `LOADED ${def.name.toUpperCase()} [${modeTag}]  •  ${botSummary}`,
+        'rgba(56,189,248,0.85)',
+      );
     }
   }
 
@@ -908,17 +965,26 @@ export class SurfApp {
       });
     }
 
+    const rs = this.rules.getSnapshot();
+    const timerSec =
+      rs.phase === 'BOMB_PLANTED' && this.weapons?.isC4Planted()
+        ? Math.ceil(this.weapons.getC4CountdownSec(performance.now() * 0.001))
+        : rs.phaseTimerSec;
+
     return {
       active: this.matchActive,
-      tScore: this.tScore,
-      ctScore: this.ctScore,
+      tScore: rs.tScore,
+      ctScore: rs.ctScore,
       tAlive,
       ctAlive,
-      roundNumber: this.roundNumber,
-      roundTimerSec: this.weapons?.isC4Planted()
-        ? Math.ceil(this.weapons.getHudSnapshot(performance.now() * 0.001).c4CountdownSec)
-        : this.roundTimerSec,
-      phase: this.roundPhase,
+      roundNumber: rs.roundNumber,
+      roundTimerSec: timerSec,
+      phase: rs.phase,
+      plantedSite: rs.plantedSite,
+      winBanner: rs.winBanner,
+      spawnProtected: rs.spawnProtected,
+      winBonus: rs.winBonus,
+      lossBonus: rs.lossBonus,
       rows,
     };
   }
@@ -984,7 +1050,7 @@ export class SurfApp {
     this.renderer.setLadders(ladders);
   }
 
-  private resetSubsystemsAndProps(): void {
+  public resetSubsystems(): void {
     if (this.drivingVehicleId) {
       this.exitVehicle(false);
     } else {
@@ -1016,16 +1082,14 @@ export class SurfApp {
   private fullReset(): void {
     this.activeCheckpoint = null;
     this.visitedCheckpoints.clear();
-    this.roundRestartAtTick = 0;
-    this.roundTimerSec = 115;
-    this.roundPhase = 'LIVE';
     this.buyMenu.close();
     this.setGravityGunMode(false);
     this.economy.resetMatch();
     this.physics.restoreVitals();
-    this.resetSubsystemsAndProps();
+    this.resetSubsystems();
     this.physics.teleportToSpawn(false);
     const pSpawn = this.matchManager.startNewRound(this.abi.i32[I32.TICK], false);
+    this.rules.configureMatch(this.currentMapType, this.matchActive, true);
     this.weapons.resetLoadout({
       team: this.playerTeam,
       matchActive: this.matchActive,
@@ -1033,19 +1097,6 @@ export class SurfApp {
     });
     this.input.resetView(pSpawn.yaw, pSpawn.pitch);
     this.hud.showToast('FULL RUN, ECONOMY, BOTS & SUBSYSTEMS RESET', 'rgba(245,158,11,0.65)');
-  }
-
-  private finishRound(winner: TeamId, viaObjective: boolean, bannerText: string): void {
-    this.roundPhase = 'ROUND_END';
-    const snap = this.matchManager.forceRoundWin(winner, viaObjective);
-    this.tScore = snap.tScore;
-    this.ctScore = snap.ctScore;
-    this.audio.playFinishChime();
-    this.hud.showToast(
-      `${bannerText}  •  CT ${snap.ctScore} : ${snap.tScore} T  (WIN +$${snap.winBonus} / LOSS +$${snap.lossBonus})`,
-      winner === TeamId.CT ? 'rgba(56, 189, 248, 0.92)' : 'rgba(239, 68, 68, 0.92)',
-    );
-    this.roundRestartAtTick = this.abi.i32[I32.TICK] + 300;
   }
 
   // ---------------------------------------------------------------------------
@@ -1319,10 +1370,8 @@ export class SurfApp {
     if (e.code === 'KeyM') {
       this.buyMenu.close();
       this.playerTeam = this.playerTeam === TeamId.CT ? TeamId.T : TeamId.CT;
-      this.roundRestartAtTick = 0;
-      this.roundTimerSec = 115;
-      this.roundPhase = 'LIVE';
       this.physics.restoreVitals();
+      this.resetSubsystems();
       const pSpawn = this.matchManager.configure(
         {
           tSpawns: this.currentMapData.tSpawns,
@@ -1332,6 +1381,7 @@ export class SurfApp {
         this.playerTeam,
         this.botConfig,
       );
+      this.rules.configureMatch(this.currentMapType, this.matchActive, true);
       this.weapons.resetLoadout({
         team: this.playerTeam,
         matchActive: this.matchActive,
@@ -1396,7 +1446,7 @@ export class SurfApp {
     } else if (e.code === 'KeyF') {
       this.detonateBlastAhead();
     } else if (e.code === 'KeyX') {
-      this.resetSubsystemsAndProps();
+      this.resetSubsystems();
       this.hud.showToast('PROPS, RAGDOLLS, JOINTS & VEHICLES RESET', 'rgba(251,191,36,0.65)');
     }
   };
@@ -1483,6 +1533,21 @@ export class SurfApp {
           const kitNote = this.economy.hasDefuseKit(0) ? '5s KIT' : '10s';
           return { key: 'HOLD E', label: `DEFUSE C4 (${kitNote})` };
         }
+      }
+    }
+
+    if (
+      !this.weapons.isC4Planted() &&
+      this.playerTeam === TeamId.T &&
+      !this.weapons.isMedievalMode() &&
+      this.currentMapType === 'bomb'
+    ) {
+      const site = this.weapons.getPlayerBombSite();
+      if (site && this.weapons.getHudSnapshot(performance.now() * 0.001).c4Owned) {
+        return {
+          key: this.weapons.getActiveSlot() === 6 ? 'HOLD LMB' : '6 + LMB',
+          label: `PLANT C4 AT SITE ${site.site} (${site.plantTimeSec.toFixed(1)}s)`,
+        };
       }
     }
 
@@ -1623,59 +1688,13 @@ export class SurfApp {
     this.simMsAvg = this.simMsAvg * 0.92 + dtSim * 0.08;
 
     const nextTick = vi[I32.TICK];
-    if (this.matchActive && this.roundPhase === 'LIVE') {
-      this.economy.stepRoundTime(FIXED_DT);
-      this.roundTimerSec = Math.max(0, this.roundTimerSec - FIXED_DT);
-
-      if (this.roundTimerSec <= 0 && !this.weapons.isC4Planted() && this.roundRestartAtTick === 0) {
-        this.finishRound(TeamId.CT, false, 'ROUND TIME EXPIRED — COUNTER-TERRORISTS WIN');
-      }
-    }
-
-    if (this.roundRestartAtTick > 0) {
-      if (nextTick >= this.roundRestartAtTick) {
-        const playerSurvived =
-          !this.physics.getVitals().dead &&
-          vi[ACTOR_I32_BASE_INDEX + ActorI32.ALIVE] === 1;
-
-        this.roundRestartAtTick = 0;
-        this.roundNumber += 1;
-        this.roundTimerSec = 115;
-        this.roundPhase = 'LIVE';
-        this.buyMenu.close();
-        this.physics.restoreVitals();
-        this.resetSubsystemsAndProps();
-        const pSpawn = this.matchManager.startNewRound(nextTick, true);
-        this.weapons.resetLoadout({
-          team: this.playerTeam,
-          matchActive: this.matchActive,
-          preserveSurvived: true,
-          playerAlive: playerSurvived,
-        });
-        this.input.resetView(pSpawn.yaw, pSpawn.pitch);
-        this.hud.showToast(
-          `ROUND ${this.roundNumber} LIVE — ${this.economy.buyTimeSec}s BUY WINDOW [B]`,
-          'rgba(52, 211, 153, 0.85)',
-        );
-      }
-    } else if (this.roundPhase === 'LIVE') {
-      const { winner, snapshot } = this.matchManager.evaluateRound(
-        nextTick,
-        this.weapons.isC4Planted(),
-      );
-      this.tScore = snapshot.tScore;
-      this.ctScore = snapshot.ctScore;
-      if (winner !== null) {
-        this.roundPhase = 'ROUND_END';
-        const winText = winner === TeamId.CT ? 'COUNTER-TERRORISTS WIN' : 'TERRORISTS WIN';
-        this.audio.playFinishChime();
-        this.hud.showToast(
-          `${winText}  •  CT ${snapshot.ctScore} : ${snapshot.tScore} T`,
-          winner === TeamId.CT ? 'rgba(56, 189, 248, 0.92)' : 'rgba(239, 68, 68, 0.92)',
-        );
-        this.roundRestartAtTick = nextTick + 300;
-      }
-    }
+    const c4Planted = this.weapons.isC4Planted();
+    this.rules.stepTick(
+      nextTick,
+      FIXED_DT,
+      c4Planted,
+      c4Planted ? this.weapons.getC4CountdownSec(performance.now() * 0.001) : undefined,
+    );
 
     if (this.drivingVehicleId && !this.physics.getDrivenVehicleId()) {
       this.drivingVehicleId = null;
@@ -1874,6 +1893,7 @@ export class SurfApp {
     const subsystems = this.buildSubsystemTelemetry();
     const weaponSnap = this.weapons.getHudSnapshot(nowSec);
     const econSnap = this.economy.getSnapshot(0);
+    const rulesSnap = this.rules.getSnapshot();
 
     if (this.buyMenu.isOpen()) {
       this.buyMenu.refresh(this.playerTeam, econSnap, this.weapons.isMedievalMode());
@@ -1902,6 +1922,7 @@ export class SurfApp {
       weaponSnap,
       this.gravityGunActive,
       this.weapons.getMoveSpeed(),
+      rulesSnap,
     );
 
     const bodies = this.physics.getRigidBodies();
