@@ -779,6 +779,21 @@ export class WorldRenderer {
         roughness: 0.45,
         metalness: 0.15,
       }),
+      walkableBox: new THREE.MeshStandardMaterial({
+        map: makeDevGridTexture('#d8ccb4', '#f8f3e6', 'rgba(255,252,240,0.32)', '#f59e0b', maxAniso, ''),
+        roughness: 0.62,
+        metalness: 0.06,
+      }),
+      rampBox: new THREE.MeshStandardMaterial({
+        map: makeDevGridTexture('#d99b52', '#fef3c7', 'rgba(254,243,199,0.26)', '#fbbf24', maxAniso, ''),
+        roughness: 0.56,
+        metalness: 0.08,
+      }),
+      steepBox: new THREE.MeshStandardMaterial({
+        map: makeDevGridTexture('#b95638', '#fed7aa', 'rgba(254,215,170,0.24)', '#fb923c', maxAniso, ''),
+        roughness: 0.52,
+        metalness: 0.12,
+      }),
     };
 
     this.sharedMaterials.push(
@@ -1863,13 +1878,18 @@ export class WorldRenderer {
 
     for (const brush of brushes) {
       const buckets = new Map<string, { pos: number[]; norm: number[]; uv: number[] }>();
+      const isSlopedBrush = brush.renderFaces.some((f) => Math.abs(f.nz) > 0.05 && Math.abs(f.nz) < 0.98);
 
       for (const face of brush.renderFaces) {
         const isSurfSlope = face.nz > 0.05 && face.nz < SURF_NORMAL_Z;
         let matKey = 'slate';
         if (brush.style === 'booster') matKey = 'booster';
         else if (brush.style === 'finish') matKey = 'finish';
-        else if (brush.style === 'walkable' && face.nz > 0.4 && face.nz < 0.98) matKey = 'walkable';
+        else if (!isSlopedBrush) {
+          if (brush.style === 'walkable') matKey = 'walkableBox';
+          else if (brush.style === 'ramp') matKey = 'rampBox';
+          else if (brush.style === 'steep') matKey = 'steepBox';
+        } else if (brush.style === 'walkable' && face.nz > 0.4 && face.nz < 0.98) matKey = 'walkable';
         else if (brush.style === 'steep' && isSurfSlope) matKey = 'steepFace';
         else if (brush.style === 'ramp' && isSurfSlope) matKey = 'rampFace';
 
@@ -1908,12 +1928,28 @@ export class WorldRenderer {
         this.scene.add(new THREE.Mesh(geo, mats[matKey]));
 
         const edges = new THREE.EdgesGeometry(geo, 24);
+        const isBrightBox =
+          matKey === 'walkableBox' || matKey === 'rampBox' || matKey === 'steepBox';
         const edgeColor =
-          matKey === 'rampFace' ? 0xfdba74 : matKey === 'booster' ? 0x67e8f9 : 0x475569;
+          matKey === 'walkableBox'
+            ? 0xfffbeb
+            : matKey === 'rampBox'
+              ? 0xfde68a
+              : matKey === 'steepBox' || matKey === 'rampFace'
+                ? 0xfdba74
+                : matKey === 'finish'
+                  ? 0x6ee7b7
+                  : matKey === 'booster'
+                    ? 0x67e8f9
+                    : 0x475569;
         this.scene.add(
           new THREE.LineSegments(
             edges,
-            new THREE.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: 0.35 }),
+            new THREE.LineBasicMaterial({
+              color: edgeColor,
+              transparent: true,
+              opacity: isBrightBox ? 0.44 : 0.35,
+            }),
           ),
         );
 
@@ -2089,6 +2125,7 @@ export class WorldRenderer {
     }
 
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0x131c2e, roughness: 0.9, metalness: 0.1 });
+    this.sharedMaterials.push(pillarMat);
     const pillarCoords: Array<[number, number]> = [
       [900, 1200],
       [2300, -1450],
@@ -2106,6 +2143,10 @@ export class WorldRenderer {
       [8200, -5600],
     ];
     for (const [px, py] of pillarCoords) {
+      const overlapsPlayable = brushes.some(
+        (b) => px + 130 > b.minX && px - 130 < b.maxX && py + 130 > b.minY && py - 130 < b.maxY,
+      );
+      if (overlapsPlayable) continue;
       const pMesh = new THREE.Mesh(new THREE.BoxGeometry(220, 3000, 220), pillarMat);
       pMesh.position.copy(gsToThree(px, py, 500));
       this.scene.add(pMesh);

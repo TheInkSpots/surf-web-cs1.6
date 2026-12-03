@@ -5,7 +5,7 @@ import { buildSurfSandbox02 } from './surfSandbox02';
 import { buildSurfSandbox03 } from './surfSandbox03';
 import { buildSurfSandbox04 } from './surfSandbox04';
 import { buildDeDust2 } from './deDust2';
-
+import { buildDeDust2Authentic } from './de_dust2_auth';
 export type { MapType };
 
 export type MapId =
@@ -13,6 +13,7 @@ export type MapId =
   | 'surf_sandbox_02'
   | 'surf_sandbox_03'
   | 'surf_sandbox_04'
+  | 'de_dust2_auth'
   | 'de_dust2';
 
 export interface MapDefinition {
@@ -72,6 +73,17 @@ export const MAP_LIST: readonly MapDefinition[] = [
     difficulty: 'TIER 4',
     description: 'Rigid body, grav gun, vehicle, and ladder testing (solo by default).',
     build: buildSurfSandbox04,
+  },
+  {
+    id: 'de_dust2_auth',
+    name: 'de_dust2 Auth (Bomb Defusal)',
+    shortName: 'de_dust2 Auth (Bomb)',
+    mapType: 'bomb',
+    defaultBotsEnabled: true,
+    stages: 7,
+    difficulty: 'TIER 4',
+    description: 'CS 1.6 Bomb Defusal (Sites A & B) • Long A / Mid / B Tunnels • Full NavGraph',
+    build: buildDeDust2Authentic,
   },
   {
     id: 'de_dust2',
