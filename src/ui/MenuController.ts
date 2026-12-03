@@ -18,9 +18,9 @@ export interface BotMatchConfig {
 
 export const DEFAULT_BOT_MATCH_CONFIG: BotMatchConfig = {
   enabled: true,
-  ctCount: 3,
-  tCount: 3,
-  accuracyPct: 60,
+  ctCount: 4,
+  tCount: 4,
+  accuracyPct: 10,
 };
 
 export interface MenuCallbacks {

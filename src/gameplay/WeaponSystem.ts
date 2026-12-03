@@ -1055,11 +1055,11 @@ export class WeaponSystem {
       yawKickRad = step.yawDeg * DEG2RAD * silenceScale;
       spreadRad += step.spreadRad * silenceScale;
     } else if (gun.weaponId === 'awp') {
-      pitchKickRad = 0.062;
-      yawKickRad = (Math.random() - 0.5) * 0.014;
+      pitchKickRad = 0.028;
+      yawKickRad = (Math.random() - 0.5) * 0.008;
     } else if (gun.weaponId === 'scout') {
-      pitchKickRad = 0.036;
-      yawKickRad = (Math.random() - 0.5) * 0.01;
+      pitchKickRad = 0.016;
+      yawKickRad = (Math.random() - 0.5) * 0.005;
     } else if (gun.weaponId === 'deagle') {
       pitchKickRad = 0.042;
       yawKickRad = (Math.random() - 0.5) * 0.012;
@@ -1075,7 +1075,6 @@ export class WeaponSystem {
 
     this.playGunAudio(gun.weaponId, silenced);
     this.viewmodel.triggerFire(gun.weaponId, silenced);
-    this.input.applyRecoilKick(pitchKickRad, yawKickRad);
 
     const dmg = silenced && spec.silencedDamage !== undefined ? spec.silencedDamage : spec.damage;
     const soundRadius =
@@ -1097,6 +1096,9 @@ export class WeaponSystem {
         gun.weaponId,
       );
     }
+
+    // Apply recoil view punch AFTER hitscan rays are traced from the aimed direction
+    this.input.applyRecoilKick(pitchKickRad, yawKickRad);
   }
 
   private playGunAudio(id: WeaponId, silenced: boolean): void {
@@ -1541,7 +1543,6 @@ export class WeaponSystem {
 
     this.audio.playBowRelease(charge);
     this.viewmodel.triggerFire('longbow', false);
-    this.input.applyRecoilKick(0.014 * charge, 0);
 
     this.fireHitscanRay(
       spec.range,
@@ -1553,6 +1554,9 @@ export class WeaponSystem {
       spec.soundRadius,
       'longbow',
     );
+
+    // Apply recoil kick AFTER tracing the arrow ray
+    this.input.applyRecoilKick(0.014 * charge, 0);
 
     this.nextPrimaryAt = nowSec + 0.55;
     if (this.primary.clip <= 0 && this.primary.reserve > 0) {

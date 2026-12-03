@@ -404,10 +404,10 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     range: 8192,
     impulse: 19500,
     soundRadius: 2400,
-    baseSpreadRad: 0.001,
-    unscopedSpreadRad: 0.048, // heavy unscoped spread
-    moveSpreadScale: 0.000025,
-    airSpreadRad: 0.022, // classic lighter air spread for Scout
+    baseSpreadRad: 0.0004,
+    unscopedSpreadRad: 0.022, // tighter CS 1.6 unscoped Scout spread
+    moveSpreadScale: 0.000018,
+    airSpreadRad: 0.014, // classic lighter air spread for Scout
     hasScope: true,
     tracerColor: 0xfef08a,
   },
@@ -431,10 +431,10 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     range: 8192,
     impulse: 32000,
     soundRadius: 3400,
-    baseSpreadRad: 0.0008,
-    unscopedSpreadRad: 0.095, // heavy authentic AWP unscoped inaccuracy
+    baseSpreadRad: 0.0002,
+    unscopedSpreadRad: 0.085, // heavy authentic AWP unscoped inaccuracy
     moveSpreadScale: 0.000085,
-    airSpreadRad: 0.14,
+    airSpreadRad: 0.12,
     hasScope: true,
     tracerColor: 0xffffff,
   },
